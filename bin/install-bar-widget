@@ -1,0 +1,15 @@
+#!/bin/bash
+set -euo pipefail
+
+# Installs the Skyhand bar widget into the Omarchy shell and puts it on the bar
+# right after the workspaces. Saving into the plugin folder reloads it.
+root="$(cd "$(dirname "$0")/.." && pwd)"
+target="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/skyhand.agents"
+mkdir -p "$target"
+rsync -a --delete "$root/shell/skyhand.agents/" "$target/"
+omarchy plugin validate "$target"
+if ! omarchy plugin list | grep -qE '^skyhand\.agents +enabled'; then
+  # The shell needs a moment to see a new plugin folder.
+  sleep 2
+  omarchy plugin enable skyhand.agents --after omarchy.workspaces
+fi

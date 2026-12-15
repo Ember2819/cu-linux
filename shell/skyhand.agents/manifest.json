@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "skyhand.agents",
+  "name": "Skyhand agent workspaces",
+  "version": "0.1.0",
+  "author": "Skyhand",
+  "license": "MIT",
+  "description": "Shows Skyhand's agent workspaces in blue beside your own workspaces",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "AgentWorkspaces.qml" },
+  "barWidget": {
+    "displayName": "Agent workspaces",
+    "description": "Skyhand's agent workspaces, in blue, beside your own",
+    "category": "Compositor",
+    "allowMultiple": false,
+    "defaultSection": "left"
+  }
+}

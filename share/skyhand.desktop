@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Skyhand
+Comment=A floating pill for asking your computer to do things
+Comment[da]=En svævende pille, hvor du beder din computer om at gøre ting
+Exec=skyhand show
+Icon=skyhand
+Terminal=false
+Categories=Utility;
+StartupWMClass=skyhand

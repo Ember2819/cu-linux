@@ -1,0 +1,1031 @@
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QRegularExpression>
+#include <QTemporaryDir>
+#include <QThread>
+#include <QtTest>
+
+#include "agentcursor.h"
+#include "agentrunner.h"
+#include "agentworkspaces.h"
+#include "backend.h"
+#include "computer.h"
+#include "desktops.h"
+#include "instance.h"
+#include "mcpserver.h"
+#include "modelcatalog.h"
+#include "settings.h"
+#include "shapes.h"
+#include "translator.h"
+
+namespace {
+
+bool write(const QString &path, const QByteArray &contents) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size();
+}
+
+int lines(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll().count('\n') : 0;
+}
+
+// The window's item with this objectName. What a Repeater, ListView or Loader
+// makes isn't a QObject child of the window, so findChild never finds it; walk
+// the items instead. Popups aren't items: find those with findChild.
+QQuickItem *item(QQuickItem *from, const QString &name) {
+    for (auto *child : from->childItems()) {
+        if (child->objectName() == name)
+            return child;
+        if (auto *found = item(child, name))
+            return found;
+    }
+    return nullptr;
+}
+
+// QTest's keyClicks takes only widgets; a QML window gets its keys one by one.
+void type(QWindow *window, const QString &text) {
+    for (const QChar c : text)
+        QTest::keyClick(window, c.toLatin1());
+}
+
+QByteArray read(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+// A hyprctl that logs its arguments, one call per line, and answers "ok" (or
+// an error when a `fail` file sits beside it), as Hyprland's does.
+QString fakeHyprctl(const QString &directory) {
+    const QString command = directory + "/hyprctl";
+    const QByteArray dir = directory.toUtf8();
+    write(command, "#!/bin/bash\necho \"$*\" >> '" + dir + "/hyprctl-calls'\nif [[ -f '" + dir
+                       + "/fail' ]]; then echo 'error: no such workspace'; exit 0; fi\necho ok\n");
+    QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    return command;
+}
+
+// A stand-in for `omarchy dictation`: it logs its action to calls, and fails
+// the way Omarchy's does when a `fail` file sits beside it.
+QString fakeDictation(const QString &directory) {
+    const QString command = directory + "/dictation";
+    const QByteArray dir = directory.toUtf8();
+    write(command, "#!/bin/bash\necho \"$1\" >> '" + dir + "/calls'\nif [[ -f '" + dir
+                       + "/fail' ]]; then echo 'The selected dictation backend (hex) is not installed.' >&2; exit 1; fi\n");
+    QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    return command;
+}
+
+QJsonObject readCatalog(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject();
+}
+
+// The placeholders in a text, sorted: %1 to %99, and the count (%n, %Ln).
+QStringList placeholders(const QString &text) {
+    static const QRegularExpression placeholder("%L?(?:[1-9][0-9]?|n)");
+    QStringList found;
+    for (auto it = placeholder.globalMatch(text); it.hasNext();)
+        found << it.next().captured();
+    found.sort();
+    return found;
+}
+
+// Every text the sources hand to qsTr() or tr(), and whether a call passes it
+// a count. It walks the code a token at a time, so a string never hides a
+// comment or the other way round, C++'s adjacent literals join, and QML's
+// single quotes count. A text that isn't a literal can't be in a catalog.
+QMap<QString, bool> translatables(const QString &folder, QStringList *problems) {
+    QMap<QString, bool> found;
+    for (const QFileInfo &info : QDir(folder).entryInfoList({"*.qml", "*.js", "*.cpp", "*.h"}, QDir::Files)) {
+        QFile file(info.filePath());
+        if (!file.open(QIODevice::ReadOnly))
+            continue;
+        const QString code = QString::fromUtf8(file.readAll());
+        qsizetype i = 0;
+        auto literal = [&](QString *text) {
+            const QChar quote = code[i++];
+            for (; i < code.size() && code[i] != quote; ++i) {
+                if (code[i] == '\\' && i + 1 < code.size()) {
+                    const QChar escaped = code[++i];
+                    const int digits = escaped == 'u' ? 4 : escaped == 'x' ? 2 : 0;
+                    bool hex = false;
+                    const ushort unit = code.mid(i + 1, digits).toUShort(&hex, 16);
+                    if (digits && hex) {
+                        *text += QChar(unit);
+                        i += digits;
+                    } else {
+                        *text += escaped == 'n' ? QChar('\n') : escaped == 't' ? QChar('\t') : escaped;
+                    }
+                } else {
+                    *text += code[i];
+                }
+            }
+            ++i;
+        };
+        auto skipSpace = [&] {
+            while (i < code.size() && code[i].isSpace())
+                ++i;
+        };
+        while (i < code.size()) {
+            const QChar c = code[i];
+            if (code.mid(i, 2) == "//") {
+                i = code.indexOf('\n', i);
+                if (i < 0)
+                    break;
+            } else if (code.mid(i, 2) == "/*") {
+                i = code.indexOf("*/", i + 2);
+                if (i < 0)
+                    break;
+                i += 2;
+            } else if (c == '"' || c == '\'') {
+                QString skipped;
+                literal(&skipped);
+            } else if (c.isLetter() || c == '_') {
+                const qsizetype start = i;
+                while (i < code.size() && (code[i].isLetterOrNumber() || code[i] == '_'))
+                    ++i;
+                const QString word = code.mid(start, i - start);
+                skipSpace();
+                if ((word != "qsTr" && word != "tr") || i >= code.size() || code[i] != '(')
+                    continue;
+                ++i;
+                skipSpace();
+                if (i >= code.size() || (code[i] != '"' && code[i] != '\'')) {
+                    *problems << info.fileName() + ": not a literal: " + code.mid(start, 40);
+                    continue;
+                }
+                QString text;
+                do {
+                    literal(&text);
+                    skipSpace();
+                } while (i < code.size() && code[i] == '"');
+                // The arguments after the text, to the call's closing parenthesis.
+                int depth = 0, commas = 0;
+                while (i < code.size()) {
+                    const QChar d = code[i];
+                    if (d == '"' || d == '\'') {
+                        QString skipped;
+                        literal(&skipped);
+                        continue;
+                    }
+                    if (d == '(' || d == '[' || d == '{')
+                        ++depth;
+                    else if ((d == ')' || d == ']' || d == '}') && depth-- == 0)
+                        break;
+                    else if (d == ',' && depth == 0)
+                        ++commas;
+                    ++i;
+                }
+                found[text] = found.value(text) || commas >= 2;
+            } else {
+                ++i;
+            }
+        }
+    }
+    return found;
+}
+
+} // namespace
+
+class SkyhandTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    void initTestCase() { registerSkyhandTypes(); }
+
+    void shapesAreTheApprovedSet() {
+        QCOMPARE(Shapes::names(), (QStringList{"clover4", "clover8", "cookie12", "cookie4", "cookie6", "cookie9", "gem",
+                                               "hexagon", "square", "triangle"}));
+        for (const char *left : {"burst", "softBurst", "sunny", "flower", "pentagon", "pill", "circle"})
+            QVERIFY2(!Shapes::exists(left) && Shapes::points(left).isEmpty(), qPrintable(left));
+    }
+
+    void shapesFillTheUnitSquare() {
+        for (const QString &name : Shapes::names()) {
+            const QVector<QPointF> pts = Shapes::points(name);
+            QCOMPARE(pts.size(), Shapes::samples);
+            qreal minX = 1, minY = 1, maxX = 0, maxY = 0;
+            for (const QPointF &p : pts) {
+                minX = std::min(minX, p.x());
+                maxX = std::max(maxX, p.x());
+                minY = std::min(minY, p.y());
+                maxY = std::max(maxY, p.y());
+            }
+            QVERIFY2(minX >= -1e-9 && minY >= -1e-9 && maxX <= 1 + 1e-9 && maxY <= 1 + 1e-9, qPrintable(name));
+            // Fitted: the longer side spans the square, and the shape is centered.
+            QVERIFY2(qFuzzyCompare(std::max(maxX - minX, maxY - minY), 1.0), qPrintable(name));
+            QVERIFY2(std::abs((minX + maxX) / 2 - 0.5) < 1e-9 && std::abs((minY + maxY) / 2 - 0.5) < 1e-9,
+                     qPrintable(name));
+        }
+    }
+
+    void shapesMorphPointForPoint() {
+        const auto a = Shapes::points("cookie9"), b = Shapes::points("clover8");
+        QCOMPARE(Shapes::morph(a, b, 0), a);
+        QCOMPARE(Shapes::morph(a, b, 1), b);
+        QCOMPARE(Shapes::morph(a, b, 0.5)[7], (a[7] + b[7]) / 2);
+        // Springs overshoot; the outline doesn't.
+        QCOMPARE(Shapes::morph(a, b, 1.2), b);
+    }
+
+    void shapeItemHitsOnlyInsideItsShape() {
+        ShapeItem item;
+        item.setSize({100, 100});
+        item.setShape("clover4");
+        QVERIFY(item.contains({50, 50}));
+        QVERIFY(!item.contains({1, 1}));
+        item.setShape("square");
+        QVERIFY(item.contains({50, 50}));
+    }
+
+    void commandsReachTheCursorAndWorkspaces() {
+        QTemporaryDir dir;
+        Backend backend({});
+        AgentCursor cursor;
+        AgentWorkspaces workspaces(dir.filePath("state.json"), fakeHyprctl(dir.path()), {});
+        backend.attach(&cursor, &workspaces);
+
+        QVERIFY(backend.handleCommand("demo"));
+        QVERIFY(cursor.active() && cursor.demoRunning());
+        cursor.stopDemo();
+        QVERIFY(!cursor.active());
+
+        QVERIFY(backend.handleCommand("workspace new"));
+        QCOMPARE(workspaces.names(), QStringList{"agent-1"});
+        QVERIFY(backend.handleCommand("workspace close agent-1"));
+        QVERIFY(workspaces.names().isEmpty());
+        QTRY_COMPARE(lines(dir.filePath("hyprctl-calls")), 2);
+
+        for (const char *bad : {"workspace", "workspace close", "workspace close 3", "workspace close agent-1; rm -rf ~",
+                                "workspace new now", "demo please"})
+            QVERIFY2(!backend.handleCommand(bad), bad);
+        // Agent workspace commands don't pop the pill up when they start Skyhand.
+        QVERIFY(!Backend::showsPill({"workspace", "new"}));
+        QVERIFY(Backend::showsPill({"demo"}));
+    }
+
+    void cursorDemoLoopsAndGoesAway() {
+        AgentCursor cursor;
+        cursor.setArea({1000, 500});
+        const auto script = cursor.demoScript();
+        QCOMPARE(script.first().kind, AgentCursor::Step::ShowAt);
+        QCOMPARE(script.last().kind, AgentCursor::Step::Hide);
+        // It starts and ends beside the pill, on the right halfway down.
+        QCOMPARE(script.first().point, QPointF(860, 250));
+        QCOMPARE(script.last().point, script.first().point);
+        int clicks = 0;
+        for (const auto &step : script) {
+            QVERIFY(QRectF(0, 0, 1000, 500).contains(step.point));
+            clicks += step.kind == AgentCursor::Step::Click;
+        }
+        QCOMPARE(clicks, 3);
+
+        QSignalSpy clicked(&cursor, &AgentCursor::clicked);
+        QSignalSpy running(&cursor, &AgentCursor::demoRunningChanged);
+        cursor.runDemo();
+        QVERIFY(cursor.active());
+        QTRY_VERIFY_WITH_TIMEOUT(!cursor.demoRunning(), 15000);
+        QVERIFY(!cursor.active());
+        QCOMPARE(clicked.count(), 3);
+        QCOMPARE(running.count(), 2);
+    }
+
+    void cursorMovesAndClicksOnlyWhenShown() {
+        AgentCursor cursor;
+        QSignalSpy clicked(&cursor, &AgentCursor::clicked);
+        cursor.moveTo(10, 20);
+        cursor.click();
+        QCOMPARE(clicked.count(), 0);
+        cursor.showAt(100, 100);
+        cursor.moveTo(300, 200);
+        QCOMPARE(cursor.position(), QPointF(300, 200));
+        cursor.click();
+        QCOMPARE(clicked.count(), 1);
+        QCOMPARE(clicked.at(0).at(0).toPointF(), QPointF(300, 200));
+    }
+
+    void agentWorkspacesAreHeldOpenAndListed() {
+        QTemporaryDir dir;
+        const QString state = dir.filePath("skyhand/agent-workspaces.json");
+        AgentWorkspaces workspaces(state, fakeHyprctl(dir.path()), {});
+        QCOMPARE(workspaces.create(), QString("agent-1"));
+        QCOMPARE(workspaces.create(), QString("agent-2"));
+        QTRY_COMPARE(lines(dir.filePath("hyprctl-calls")), 2);
+        // The two calls run side by side, so they may land in either order.
+        QStringList calls = QString::fromUtf8(read(dir.filePath("hyprctl-calls"))).split('\n', Qt::SkipEmptyParts);
+        calls.sort();
+        QCOMPARE(calls, (QStringList{"eval hl.workspace_rule({ workspace = \"name:agent-1\", persistent = true })",
+                                     "eval hl.workspace_rule({ workspace = \"name:agent-2\", persistent = true })"}));
+
+        // The bar reads the list from the state file.
+        const QJsonArray listed = QJsonDocument::fromJson(read(state)).object().value("workspaces").toArray();
+        QCOMPARE(listed.size(), 2);
+        QCOMPARE(listed.at(1).toObject().value("name").toString(), QString("agent-2"));
+        QCOMPARE(listed.at(1).toObject().value("number").toInt(), 2);
+
+        // Closing one frees its number for the next.
+        workspaces.close("agent-1");
+        QTRY_COMPARE(lines(dir.filePath("hyprctl-calls")), 3);
+        QVERIFY(read(dir.filePath("hyprctl-calls")).endsWith("name:agent-1\", persistent = false })\n"));
+        QCOMPARE(workspaces.create(), QString("agent-1"));
+
+        workspaces.focus("agent-2");
+        // The calls run side by side, so they may land in either order.
+        QTRY_COMPARE(lines(dir.filePath("hyprctl-calls")), 5);
+        QVERIFY(read(dir.filePath("hyprctl-calls")).contains("dispatch hl.dsp.focus({ workspace = \"name:agent-2\" })\n"));
+        QVERIFY(workspaces.problem().isEmpty());
+    }
+
+    void agentWorkspacesComeBackAfterARestart() {
+        QTemporaryDir dir;
+        const QString state = dir.filePath("agent-workspaces.json");
+        QVERIFY(write(state, R"({"workspaces": [{"name": "agent-3"}, {"name": "agent-3; evil"}, {"name": "agent-5"}]})"));
+        AgentWorkspaces workspaces(state, fakeHyprctl(dir.path()), {});
+        QCOMPARE(workspaces.names(), (QStringList{"agent-3", "agent-5"}));
+        QTRY_COMPARE(lines(dir.filePath("hyprctl-calls")), 2);
+        QCOMPARE(workspaces.create(), QString("agent-1"));
+        QTRY_COMPARE(lines(dir.filePath("hyprctl-calls")), 3);
+    }
+
+    void agentWorkspacesReturnAfterHyprlandReloads() {
+        QTemporaryDir dir, hypr;
+        QLocalServer events;
+        QVERIFY(events.listen(hypr.filePath("events.sock")));
+        AgentWorkspaces workspaces(dir.filePath("state.json"), fakeHyprctl(dir.path()), events.fullServerName());
+        QTRY_VERIFY(events.hasPendingConnections());
+        QLocalSocket *hyprland = events.nextPendingConnection();
+        workspaces.create();
+        QTRY_COMPARE(lines(dir.filePath("hyprctl-calls")), 1);
+
+        // Events arrive in pieces; only a whole configreloaded line counts.
+        hyprland->write("workspacev2>>2,2\nconfigrel");
+        hyprland->flush();
+        QTest::qWait(150);
+        QCOMPARE(lines(dir.filePath("hyprctl-calls")), 1);
+        hyprland->write("oaded>>\n");
+        hyprland->flush();
+        QTRY_COMPARE(lines(dir.filePath("hyprctl-calls")), 2);
+    }
+
+    void agentWorkspacesSayWhatWentWrong() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("fail"), ""));
+        AgentWorkspaces workspaces(dir.filePath("state.json"), fakeHyprctl(dir.path()), {});
+        workspaces.create();
+        QTRY_COMPARE(workspaces.problem(), QString("error: no such workspace"));
+    }
+
+    void showHideAndToggle() {
+        Backend backend({});
+        QSignalSpy shown(&backend, &Backend::shownChanged);
+        QVERIFY(!backend.shown());
+        backend.toggle();
+        QVERIFY(backend.shown());
+        backend.openDrawer();
+        QVERIFY(backend.drawerOpen());
+        // Hiding closes the drawer, so it returns closed.
+        backend.toggle();
+        QVERIFY(!backend.shown());
+        QVERIFY(!backend.drawerOpen());
+        QCOMPARE(shown.count(), 2);
+    }
+
+    void commandsDriveThePill() {
+        Backend backend({});
+        QSignalSpy quit(&backend, &Backend::quitRequested);
+        QVERIFY(backend.handleCommand("prompt"));
+        QVERIFY(backend.shown() && backend.drawerOpen());
+        QVERIFY(backend.handleCommand("hide"));
+        QVERIFY(!backend.shown());
+        QVERIFY(backend.handleCommand("show"));
+        QVERIFY(backend.shown() && !backend.drawerOpen());
+        QVERIFY(backend.handleCommand("quit"));
+        QCOMPARE(quit.count(), 1);
+        QVERIFY(!backend.handleCommand("dance"));
+    }
+
+    void dictationTogglesTheDefaultBackend() {
+        QTemporaryDir dir;
+        Backend backend({fakeDictation(dir.path())});
+        backend.toggleDictation();
+        // The words land in the prompt, so it opens.
+        QVERIFY(backend.shown() && backend.drawerOpen());
+        QVERIFY(backend.listening());
+        QTRY_COMPARE(lines(dir.filePath("calls")), 1);
+        backend.toggleDictation();
+        QVERIFY(!backend.listening());
+        QTRY_COMPARE(lines(dir.filePath("calls")), 2);
+        QCOMPARE(read(dir.filePath("calls")), QByteArray("toggle\ntoggle\n"));
+        QVERIFY(backend.problem().isEmpty());
+    }
+
+    void closingTheDrawerStopsDictation() {
+        QTemporaryDir dir;
+        Backend backend({fakeDictation(dir.path())});
+        backend.toggleDictation();
+        backend.closeDrawer();
+        QVERIFY(!backend.listening());
+        QTRY_COMPARE(read(dir.filePath("calls")), QByteArray("toggle\nstop\n"));
+    }
+
+    void dictatedTextEndsListening() {
+        QTemporaryDir dir;
+        Backend backend({fakeDictation(dir.path())});
+        backend.toggleDictation();
+        backend.dictationArrived();
+        QVERIFY(!backend.listening());
+        QTRY_COMPARE(lines(dir.filePath("calls")), 1);
+    }
+
+    void dictationSaysWhatWentWrong() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("fail"), ""));
+        Backend backend({fakeDictation(dir.path())});
+        backend.toggleDictation();
+        QTRY_COMPARE(backend.problem(), QString("The selected dictation backend (hex) is not installed."));
+        QVERIFY(!backend.listening());
+        backend.dismissProblem();
+        QVERIFY(backend.problem().isEmpty());
+
+        Backend missing({dir.filePath("no-such-command")});
+        missing.toggleDictation();
+        QTRY_VERIFY(missing.problem().startsWith(dir.filePath("no-such-command")));
+        QVERIFY(!missing.listening());
+    }
+
+    void submitTrimsAndSkipsEmptyPrompts() {
+        Backend backend({});
+        QSignalSpy submitted(&backend, &Backend::promptSubmitted);
+        backend.submit("   \n");
+        QCOMPARE(submitted.count(), 0);
+        backend.submit("  open my downloads \n");
+        QCOMPARE(backend.lastPrompt(), QString("open my downloads"));
+        QCOMPARE(submitted.count(), 1);
+    }
+
+    void inputRegionCoversTheRects() {
+        Backend backend({});
+        QSignalSpy changed(&backend, &Backend::inputRegionChanged);
+        backend.setInputRegion({QRectF(10, 10, 20, 20), QRectF(100, 10, 5.5, 5)});
+        QCOMPARE(backend.inputRegion(), QRegion(10, 10, 20, 20) + QRegion(100, 10, 6, 5));
+        backend.setInputRegion({QRectF(10, 10, 20, 20), QRectF(100, 10, 5.5, 5)});
+        QCOMPARE(changed.count(), 1);
+    }
+
+    void instanceHandsCommandsToTheRunningCopy() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("skyhand.sock");
+        QVERIFY(!Instance::send(path, "toggle"));
+        Instance instance(path);
+        QVERIFY(instance.listen());
+        QSignalSpy commands(&instance, &Instance::command);
+        QVERIFY(Instance::send(path, "toggle"));
+        QVERIFY(Instance::send(path, "hide"));
+        QTRY_COMPARE(commands.count(), 2);
+        QCOMPARE(commands.at(0).at(0).toString(), QString("toggle"));
+        QCOMPARE(commands.at(1).at(0).toString(), QString("hide"));
+    }
+
+    void instanceTakesOverAStaleSocket() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("skyhand.sock");
+        QVERIFY(write(path, ""));
+        Instance instance(path);
+        QVERIFY(instance.listen());
+        QVERIFY(Instance::send(path, "show"));
+    }
+
+    void translatorFallsBackToEnglish() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.language(), QString("en"));
+        QVERIFY(translator.translate("Main", "Save").isNull());
+    }
+
+    void translatorFollowsTheLanguageFile() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.path() + "/language", "pt-BR\n"));
+        QVERIFY(write(dir.path() + "/pt.json", R"({"Save": "Guardar", "Open": "Abrir"})"));
+        QVERIFY(write(dir.path() + "/pt-BR.json", R"({"Save": "Salvar"})"));
+
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.language(), QString("pt-BR"));
+        QCOMPARE(translator.translate("Main", "Save"), QString("Salvar"));
+        QCOMPARE(translator.translate("Main", "Open"), QString("Abrir"));
+        QVERIFY(translator.translate("Main", "Quit").isNull());
+    }
+
+    void translatorSeesAFirstPick() {
+        // Before the first pick there is no ~/.config/omarchy to watch.
+        QTemporaryDir dir;
+        QVERIFY(write(dir.path() + "/da.json", R"({"Save": "Gem"})"));
+        Translator translator(dir.path() + "/omarchy/language", dir.path());
+        QVERIFY(QDir(dir.path()).mkpath("omarchy"));
+        QVERIFY(write(dir.path() + "/omarchy/language", "da\n"));
+        QTRY_COMPARE(translator.translate("Main", "Save"), QString("Gem"));
+    }
+
+    void translatorPicksPluralForms() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.path() + "/language", "ru\n"));
+        QVERIFY(write(dir.path() + "/en.json", R"({"%n clips": {"one": "%n clip", "other": "%n clips"},
+                                                   "%n files": {"one": "%n file", "other": "%n files"}})"));
+        QVERIFY(write(dir.path() + "/ru.json", R"({"%n clips": {"one": "%n клип", "few": "%n клипа", "many": "%n клипов", "other": "%n клипа"}})"));
+
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.translate("Main", "%n clips", nullptr, 21), QString("%n клип"));
+        QCOMPARE(translator.translate("Main", "%n clips", nullptr, 22), QString("%n клипа"));
+        QCOMPARE(translator.translate("Main", "%n clips", nullptr, 25), QString("%n клипов"));
+        // An untranslated counted string falls back to English, with English rules.
+        QCOMPARE(translator.translate("Main", "%n files", nullptr, 21), QString("%n files"));
+    }
+
+    void englishCatalogListsEveryString() {
+        // en.json is what translators work from: every text the sources
+        // translate is in it, as itself or, when counted, as its English
+        // plural forms, and nothing else is.
+        const QString sources = QFileInfo(QFINDTESTDATA("../src/Main.qml")).absolutePath();
+        QStringList problems;
+        const QMap<QString, bool> used = translatables(sources, &problems);
+        const QJsonObject english = readCatalog(sources + "/i18n/en.json");
+        for (auto it = used.begin(); it != used.end(); ++it) {
+            const QJsonValue value = english.value(it.key());
+            if (value.isUndefined())
+                problems << "missing from en.json: " + it.key();
+            else if (it.value() && (value.toObject().keys() != QStringList{"one", "other"}
+                                    || value.toObject().value("other").toString() != it.key()))
+                problems << "counted, so needs its one and other forms: " + it.key();
+            else if (!it.value() && value.toString() != it.key())
+                problems << "should be itself: " + it.key();
+        }
+        for (const QString &key : english.keys())
+            if (!used.contains(key))
+                problems << "in en.json but no source translates it: " + key;
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
+    }
+
+    void catalogsMatchTheEnglishOne() {
+        // A catalog may lack a string (it shows in English meanwhile), but what
+        // it has translates something in en.json, with the same placeholders,
+        // and a counted string has every form its language uses.
+        const QString folder = QFileInfo(QFINDTESTDATA("../src/i18n/en.json")).absolutePath();
+        const QJsonObject english = readCatalog(folder + "/en.json");
+        QStringList problems;
+        for (const QFileInfo &file : QDir(folder).entryInfoList({"*.json"}, QDir::Files)) {
+            const QString code = file.completeBaseName();
+            const QJsonObject catalog = readCatalog(file.filePath());
+            if (catalog.isEmpty())
+                problems << code + ": not a JSON object, or empty";
+            // Some languages reach a form only at a million ("many" in French).
+            QSet<QString> categories{"other", Translator::pluralCategory(code, 1000000)};
+            for (long long n = 0; n <= 1000; ++n)
+                categories << Translator::pluralCategory(code, n);
+            for (auto it = catalog.begin(); it != catalog.end(); ++it) {
+                const QString where = code + ": " + it.key() + ": ";
+                const QJsonValue source = english.value(it.key());
+                if (source.isUndefined()) {
+                    problems << where + "not in en.json";
+                } else if (source.isString()) {
+                    if (!it.value().isString() || it.value().toString().isEmpty())
+                        problems << where + "needs a translation";
+                    else if (placeholders(it.value().toString()) != placeholders(it.key()))
+                        problems << where + "has other placeholders than the English";
+                } else {
+                    const QJsonObject forms = it.value().toObject();
+                    const QStringList wanted = placeholders(source.toObject().value("other").toString());
+                    for (const QString &category : categories)
+                        if (forms.value(category).toString().isEmpty())
+                            problems << where + "needs its " + category + " form";
+                    // A form other than "other" may say its number in words.
+                    for (auto form = forms.begin(); form != forms.end(); ++form) {
+                        const QStringList has = placeholders(form.value().toString());
+                        QStringList needed = wanted;
+                        if (form.key() != "other")
+                            needed.removeIf([&](const QString &p) { return p.endsWith('n') && !has.contains(p); });
+                        if (has != needed)
+                            problems << where + form.key() + " has other placeholders than the English";
+                    }
+                }
+            }
+        }
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
+    }
+
+    void settingsKeepWhatWasPicked() {
+        QTemporaryDir dir;
+        const QString file = dir.filePath("skyhand/settings.json");
+        {
+            Settings settings(file);
+            QCOMPARE(settings.backend(), QString("codex"));
+            QCOMPARE(settings.workplace(), QString("agent-workspace"));
+            settings.setModel("  gpt-5.4 ");
+            QCOMPARE(settings.model(), QString("gpt-5.4"));
+            // A model belongs to its CLI, so switching clears it.
+            settings.setBackend("opencode");
+            QCOMPARE(settings.model(), QString());
+            settings.setModel("opencode-go/kimi-k2.6");
+            settings.setWorkplace("screen");
+            settings.setBackend("claude");
+            settings.setWorkplace("moon");
+        }
+        Settings again(file);
+        QCOMPARE(again.backend(), QString("opencode"));
+        QCOMPARE(again.model(), QString("opencode-go/kimi-k2.6"));
+        QCOMPARE(again.workplace(), QString("screen"));
+    }
+
+    void modelCatalogKnowsWhichModelsSee() {
+        const QByteArray api = R"({
+            "openai": {"models": {"gpt-5.4": {"modalities": {"input": ["text", "image"]}},
+                                  "gpt-oss-120b": {"modalities": {"input": ["text"]}}}},
+            "opencode-go": {"models": {"kimi-k2.6": {"modalities": {"input": ["text", "image"]}}}}
+        })";
+        const QHash<QString, bool> vision = ModelCatalog::parseCatalog(api);
+        QCOMPARE(vision.size(), 3);
+        QVERIFY(vision.value("openai/gpt-5.4"));
+        QVERIFY(!vision.value("openai/gpt-oss-120b"));
+
+        QTemporaryDir dir;
+        QJsonObject compact;
+        for (auto it = vision.begin(); it != vision.end(); ++it)
+            compact.insert(it.key(), it.value());
+        QVERIFY(write(dir.filePath("vision.json"), QJsonDocument(compact).toJson()));
+        QDir(dir.path()).mkpath(".codex");
+        QDir(dir.path()).mkpath(".config/opencode");
+        QVERIFY(write(dir.filePath(".codex/config.toml"), "model = \"gpt-5.4\"\n[mcp_servers.x]\nmodel = \"no\"\n"));
+        QVERIFY(write(dir.filePath(".config/opencode/opencode.json"),
+                      "{\n  // the default\n  \"model\": \"opencode-go/kimi-k2.6#high\"\n}\n"));
+        qputenv("CODEX_HOME", QByteArray());
+        qunsetenv("CODEX_HOME");
+        ModelCatalog models(dir.filePath("vision.json"), {}, dir.path());
+        QVERIFY(models.revision() > 0);
+        QCOMPARE(models.defaultModel("codex"), QString("gpt-5.4"));
+        QCOMPARE(models.vision("codex", ""), QString("yes"));
+        QCOMPARE(models.vision("codex", "gpt-oss-120b"), QString("no"));
+        QCOMPARE(models.vision("codex", "o9-mystery"), QString("unknown"));
+        // A variant after # is the same model.
+        QCOMPARE(models.defaultModel("opencode"), QString("opencode-go/kimi-k2.6#high"));
+        QCOMPARE(models.vision("opencode", ""), QString("yes"));
+    }
+
+    void mcpServerListsAndForwardsTools() {
+        QStringList calls;
+        auto forward = [&](const QString &tool, const QJsonObject &arguments) {
+            calls << tool + " " + QString::number(arguments.value("x").toInt());
+            return toolText("Clicked.");
+        };
+        const QJsonObject init = McpServer::handle(
+            QJsonObject{{"jsonrpc", "2.0"}, {"id", 1}, {"method", "initialize"},
+                        {"params", QJsonObject{{"protocolVersion", "2025-03-26"}}}},
+            forward);
+        QCOMPARE(init.value("result").toObject().value("protocolVersion").toString(), QString("2025-03-26"));
+        QVERIFY(McpServer::handle(QJsonObject{{"jsonrpc", "2.0"}, {"method", "notifications/initialized"}}, forward)
+                    .isEmpty());
+
+        const QJsonArray tools =
+            McpServer::handle(QJsonObject{{"jsonrpc", "2.0"}, {"id", 2}, {"method", "tools/list"}}, forward)
+                .value("result").toObject().value("tools").toArray();
+        QStringList names;
+        for (const QJsonValue &tool : tools)
+            names << tool.toObject().value("name").toString();
+        QCOMPARE(names, (QStringList{"screenshot", "move_mouse", "left_click", "right_click", "drag", "type",
+                                     "launch_app"}));
+
+        const QJsonObject call = McpServer::handle(
+            QJsonObject{{"jsonrpc", "2.0"}, {"id", "c"}, {"method", "tools/call"},
+                        {"params", QJsonObject{{"name", "left_click"}, {"arguments", QJsonObject{{"x", 40}, {"y", 9}}}}}},
+            forward);
+        QCOMPARE(calls, QStringList{"left_click 40"});
+        QCOMPARE(call.value("id").toString(), QString("c"));
+        QCOMPARE(call.value("result").toObject().value("isError").toBool(), false);
+
+        const QJsonObject unknown =
+            McpServer::handle(QJsonObject{{"jsonrpc", "2.0"}, {"id", 3}, {"method", "sampling/x"}}, forward);
+        QCOMPARE(unknown.value("error").toObject().value("code").toInt(), -32601);
+    }
+
+    void mcpServerReachesSkyhandOverTheControlSocket() {
+        QTemporaryDir dir;
+        QLocalServer server;
+        QVERIFY(server.listen(dir.filePath("control.sock")));
+        connect(&server, &QLocalServer::newConnection, this, [&server] {
+            QLocalSocket *socket = server.nextPendingConnection();
+            connect(socket, &QLocalSocket::readyRead, socket, [socket] {
+                const QJsonObject request = QJsonDocument::fromJson(socket->readLine()).object();
+                const QString text = request.value("token").toString() + " " + request.value("tool").toString();
+                socket->write(QJsonDocument(toolText(text)).toJson(QJsonDocument::Compact) + '\n');
+                socket->disconnectFromServer();
+            });
+        });
+        QJsonObject result;
+        QThread *thread = QThread::create([&] {
+            result = McpServer::forward(dir.filePath("control.sock"), "t0k", "screenshot", {});
+        });
+        thread->start();
+        QTRY_VERIFY(thread->isFinished());
+        delete thread;
+        QCOMPARE(result.value("content").toArray().first().toObject().value("text").toString(), QString("t0k screenshot"));
+        // Nothing listening is a tool error, not a hang.
+        result = McpServer::forward(dir.filePath("nobody.sock"), "t0k", "screenshot", {});
+        QVERIFY(result.value("isError").toBool());
+    }
+
+    void agentRunsOnlyWithItsToken() {
+        QTemporaryDir dir;
+        Settings settings(dir.filePath("settings.json"));
+        ModelCatalog models(dir.filePath("vision.json"), {}, dir.path());
+        AgentWorkspaces workspaces(dir.filePath("state.json"), fakeHyprctl(dir.path()), {});
+        AgentCursor cursor;
+        AgentRunner agent(&settings, &models, &workspaces, &cursor, fakeHyprctl(dir.path()));
+        QJsonObject result;
+        agent.request(QJsonObject{{"token", "guess"}, {"tool", "screenshot"}}, [&](const QJsonObject &r) { result = r; });
+        QVERIFY(result.value("isError").toBool());
+    }
+
+    void agentRefusesModelsThatCantSee() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("vision.json"), R"({"openai/gpt-oss-120b": false, "openai/gpt-5.4": true})"));
+        Settings settings(dir.filePath("settings.json"));
+        ModelCatalog models(dir.filePath("vision.json"), {}, dir.path());
+        AgentWorkspaces workspaces(dir.filePath("state.json"), fakeHyprctl(dir.path()), {});
+        AgentCursor cursor;
+        AgentRunner agent(&settings, &models, &workspaces, &cursor, fakeHyprctl(dir.path()));
+        settings.setModel("gpt-oss-120b");
+        agent.start("open firefox");
+        QVERIFY(!agent.running());
+        QVERIFY(agent.problem().contains("gpt-oss-120b"));
+        settings.setModel("mystery-1");
+        agent.start("open firefox");
+        QVERIFY(!agent.running());
+        QVERIFY(agent.problem().contains("mystery-1"));
+    }
+
+    void agentInfersWhereToWork() {
+        QCOMPARE(AgentRunner::inferWorkplace("open firefox and find flights", "agent-workspace"), QString("agent-workspace"));
+        QCOMPARE(AgentRunner::inferWorkplace("summarize this page", "agent-workspace"), QString("screen"));
+        QCOMPARE(AgentRunner::inferWorkplace("Click the blue button on my screen", "agent-workspace"), QString("screen"));
+        QCOMPARE(AgentRunner::inferWorkplace("in its own workspace, check the weather", "screen"), QString("agent-workspace"));
+        QCOMPARE(AgentRunner::inferWorkplace("do it in the background while I work", "screen"), QString("agent-workspace"));
+        QCOMPARE(AgentRunner::inferWorkplace("check the weather", "screen"), QString("screen"));
+    }
+
+    void agentCommandLines() {
+        const QByteArray toml = "[tui]\nx = 1\n[mcp_servers.computer_use]\ncommand = \"a\"\n[mcp_servers.browse]\n"
+                                "[mcp_servers.browse.env]\n[mcp_servers.\"quoted\"]\n";
+        QCOMPARE(AgentRunner::codexMcpServers(toml), (QStringList{"computer_use", "browse", "quoted"}));
+
+        const QStringList codex = AgentRunner::codexArguments("gpt-5.4", "/bin/sky\"hand", "abc", {"browse"});
+        QCOMPARE(codex.mid(0, 5), (QStringList{"exec", "--json", "--skip-git-repo-check", "-c", "sandbox_mode=\"read-only\""}));
+        QVERIFY(codex.contains("gpt-5.4"));
+        QVERIFY(codex.contains("mcp_servers.skyhand.command=\"/bin/sky\\\"hand\""));
+        QVERIFY(codex.contains(QString("mcp_servers.skyhand.args=[\"mcp\", \"--run\", \"abc\", \"--socket\", \"%1\"]")
+                                   .arg(AgentRunner::controlSocket())));
+        QVERIFY(codex.contains("mcp_servers.browse.enabled=false"));
+        QCOMPARE(codex.last(), QString("-"));
+        QVERIFY(!AgentRunner::codexArguments("", "s", "t", {}).contains("-m"));
+        // A follow-up resumes the conversation by its id.
+        const QStringList resume = AgentRunner::codexArguments("", "s", "t", {}, "0199-thread");
+        QCOMPARE(resume.mid(0, 2), (QStringList{"exec", "resume"}));
+        QCOMPARE(resume.mid(resume.size() - 2), (QStringList{"0199-thread", "-"}));
+        QCOMPARE(AgentRunner::opencodeArguments("", "ses_1").mid(5), (QStringList{"--session", "ses_1"}));
+
+        QCOMPARE(AgentRunner::opencodeArguments("opencode-go/kimi-k2.6"),
+                 (QStringList{"run", "--format", "json", "--auto", "--standalone", "-m", "opencode-go/kimi-k2.6"}));
+        QCOMPARE(AgentRunner::opencodeMcpServers("{\n // mine\n \"mcp\": {\"servers\": {\"browse\": {\"type\": \"local\"}}}}"),
+                 QStringList{"browse"});
+        QCOMPARE(AgentRunner::opencodeMcpServers(R"({"mcp": {"old": {"type": "local"}, "skyhand": {}}})"), QStringList{"old"});
+        const QJsonObject config =
+            QJsonDocument::fromJson(AgentRunner::opencodeConfig("/bin/skyhand", "abc", {"browse"})).object();
+        const QJsonObject servers = config.value("mcp").toObject().value("servers").toObject();
+        QCOMPARE(servers.value("browse").toObject().value("enabled").toBool(true), false);
+        QCOMPARE(servers.value("skyhand").toObject().value("command").toArray(),
+                 (QJsonArray{"/bin/skyhand", "mcp", "--run", "abc", "--socket", AgentRunner::controlSocket()}));
+        QCOMPARE(config.value("permission").toObject().value("bash").toString(), QString("deny"));
+
+        QVERIFY(AgentRunner::instructions("open firefox", true).endsWith("open firefox"));
+        QVERIFY(AgentRunner::instructions("x", false).contains("user's own screen"));
+        QVERIFY(AgentRunner::followUp("now add 5", true, false).endsWith("now add 5"));
+        QVERIFY(!AgentRunner::followUp("now add 5", true, false).contains("desktop of your own"));
+        QVERIFY(AgentRunner::followUp("now add 5", true, true).contains("desktop of your own"));
+    }
+
+    void agentEventsGiveTheAnswer() {
+        auto codex = [](const char *line) { return AgentRunner::parseEvent("codex", line); };
+        QCOMPARE(codex(R"({"type":"item.completed","item":{"id":"i","type":"agent_message","text":" Done. "}})").answer,
+                 QString("Done."));
+        QCOMPARE(codex(R"({"type":"item.completed","item":{"type":"reasoning","text":"hm"}})").answer, QString());
+        QCOMPARE(codex(R"({"type":"thread.started","thread_id":"0199-abc"})").session, QString("0199-abc"));
+        QCOMPARE(codex(R"({"type":"turn.failed","error":{"message":"quota"}})").error, QString("quota"));
+        QCOMPARE(codex(R"({"type":"error","message":"stream"})").error, QString("stream"));
+        auto opencode = [](const char *line) { return AgentRunner::parseEvent("opencode", line); };
+        QCOMPARE(opencode(R"({"type":"text","sessionID":"ses_9","part":{"type":"text","text":"Opened it."}})").answer,
+                 QString("Opened it."));
+        QCOMPARE(opencode(R"({"type":"step_start","sessionID":"ses_9","part":{}})").session, QString("ses_9"));
+        QCOMPARE(opencode(R"({"type":"error","error":{"name":"APIError","data":{"message":"no key"}}})").error,
+                 QString("no key"));
+        QCOMPARE(opencode("not json").answer, QString());
+    }
+
+    void desktopsMeasureScreens() {
+        const QByteArray monitors = R"([
+            {"name":"DP-1","x":0,"y":0,"width":2560,"height":1440,"scale":1.0,"transform":0,"focused":false},
+            {"name":"eDP-1","x":2560,"y":0,"width":2880,"height":1800,"scale":2.0,"transform":0,"focused":true},
+            {"name":"HDMI-A-1","x":4000,"y":0,"width":1920,"height":1080,"scale":1.0,"transform":1,"focused":false}
+        ])";
+        Screen screen;
+        QVERIFY(Desktops::parseMonitors(monitors, &screen));
+        QCOMPARE(screen.output, QString("eDP-1"));
+        QCOMPARE(screen.geometry, QRect(2560, 0, 1440, 900));
+        QCOMPARE(screen.layout, QRect(0, 0, 5080, 1920));
+        QCOMPARE(Desktops::parseSwayOutputs(R"([{"name":"WL-1","rect":{"x":0,"y":0,"width":1700,"height":1000}}])"),
+                 QRect(0, 0, 1700, 1000));
+        QVERIFY(Desktops::swayConfig("/run/x/info").contains("\"$WAYLAND_DISPLAY\" \"$SWAYSOCK\" > \"/run/x/info.tmp\""));
+    }
+
+    void computerMapsScreenshotPixels() {
+        QCOMPARE(Computer::imageSize(QSize(2560, 1440)), QSize(1280, 720));
+        QCOMPARE(Computer::imageSize(QSize(1200, 800)), QSize(1200, 800));
+        QCOMPARE(Computer::tools().size(), 7);
+        QJsonObject result;
+        Computer computer;
+        computer.call("left_click", QJsonObject{{"x", 1}, {"y", 1}}, [&](const QJsonObject &r) { result = r; });
+        QVERIFY(result.value("isError").toBool());
+    }
+
+    void computerFindsApps() {
+        QTemporaryDir dir;
+        QDir(dir.path()).mkpath("a");
+        QDir(dir.path()).mkpath("b");
+        QVERIFY(write(dir.filePath("a/org.gnome.Calculator.desktop"),
+                      "[Desktop Entry]\nType=Application\nName=Calculator\nExec=gnome-calculator %U\n"
+                      "[Desktop Action new]\nName=New\nExec=wrong\n"));
+        QVERIFY(write(dir.filePath("a/btop.desktop"), "[Desktop Entry]\nType=Application\nName=btop++\nExec=btop\nTerminal=true\n"));
+        QVERIFY(write(dir.filePath("a/hidden.desktop"), "[Desktop Entry]\nName=Firefox Hidden\nExec=nope\nHidden=true\n"));
+        QVERIFY(write(dir.filePath("b/firefox.desktop"), "[Desktop Entry]\nType=Application\nName=Firefox\nExec=firefox --new-window %u\n"));
+        QVERIFY(write(dir.filePath("b/org.gnome.Calculator.desktop"), "[Desktop Entry]\nName=Calculator\nExec=shadowed\n"));
+        const QStringList dirs{dir.filePath("a"), dir.filePath("b")};
+        QString found;
+        QCOMPARE(Computer::findApp("calculator", dirs, &found), QString("gnome-calculator"));
+        QCOMPARE(found, QString("Calculator"));
+        QCOMPARE(Computer::findApp("Firefox", dirs), QString("firefox --new-window"));
+        QCOMPARE(Computer::findApp("calc", dirs), QString("gnome-calculator"));
+        QCOMPARE(Computer::findApp("btop", dirs), QString("xdg-terminal-exec btop"));
+        QCOMPARE(Computer::findApp("photoshop", dirs), QString());
+
+        QCOMPARE(Computer::isolateBrowser("chromium --new-window", "/p"),
+                 QString("chromium --new-window --user-data-dir=\"/p/chromium\" --no-first-run --no-default-browser-check --ozone-platform=wayland"));
+        QVERIFY(Computer::isolateBrowser("firefox", dir.path()).contains("--no-remote --profile"));
+        QVERIFY(read(dir.filePath("firefox/user.js")).contains("browser.aboutwelcome.enabled"));
+        QCOMPARE(Computer::isolateBrowser("gnome-calculator", "/p"), QString("gnome-calculator"));
+    }
+
+    void windowOpensTheDrawerAndSends() {
+        // A temp language, so the test never depends on the desktop's.
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Backend backend({fakeDictation(dir.path())});
+        AgentCursor cursor;
+        AgentWorkspaces workspaces(dir.filePath("state.json"), fakeHyprctl(dir.path()), {});
+        backend.attach(&cursor, &workspaces);
+        Settings settings(dir.filePath("settings.json"));
+        ModelCatalog models(dir.filePath("vision.json"), {}, dir.path());
+        AgentRunner agent(&settings, &models, &workspaces, &cursor, fakeHyprctl(dir.path()));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("agentCursor", &cursor);
+        engine.rootContext()->setContextProperty("workspaces", &workspaces);
+        engine.rootContext()->setContextProperty("settings", &settings);
+        engine.rootContext()->setContextProperty("models", &models);
+        engine.rootContext()->setContextProperty("agent", &agent);
+        engine.rootContext()->setContextProperty("lookMode", false);
+        engine.load(QUrl("qrc:/Main.qml"));
+        engine.load(QUrl("qrc:/CursorOverlay.qml"));
+        QCOMPARE(engine.rootObjects().size(), 2);
+        auto *cursorWindow = qobject_cast<QQuickWindow *>(engine.rootObjects().at(1));
+        QVERIFY(cursorWindow && !cursorWindow->isVisible());
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(!window->isVisible());
+
+        backend.show();
+        QVERIFY(window->isVisible());
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        // The pill springs in from the edge.
+        QTRY_VERIFY(std::abs(window->property("reveal").toReal() - 1) < 0.01);
+        QTest::qWait(300);
+        // Only the pill takes the pointer while the drawer is closed.
+        auto *pill = item(window->contentItem(), "pill");
+        QVERIFY(pill);
+        QVERIFY(backend.inputRegion().boundingRect().contains(pill->mapRectToScene(pill->boundingRect()).toAlignedRect()));
+        QVERIFY(!backend.inputRegion().contains(QPoint(20, 20)));
+
+        // The text button opens the drawer, and the pointer region grows to it.
+        auto *textButton = item(window->contentItem(), "textButton");
+        QVERIFY(textButton);
+        QTest::mouseClick(window, Qt::LeftButton, {}, textButton->mapToScene({28, 28}).toPoint());
+        QTRY_VERIFY(backend.drawerOpen());
+        auto *drawer = item(window->contentItem(), "drawer");
+        QTRY_VERIFY(drawer->isVisible());
+        QTRY_VERIFY(backend.inputRegion().contains(QPoint(int(drawer->property("openX").toReal()) + 10,
+                                                          int(drawer->property("openY").toReal()) + 10)));
+
+        // Typing goes to the prompt, and Enter sends it.
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        auto *prompt = item(window->contentItem(), "prompt");
+        QVERIFY(prompt);
+        QTRY_VERIFY(prompt->hasActiveFocus());
+        type(window, "open my downloads");
+        QCOMPARE(prompt->property("text").toString(), QString("open my downloads"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(backend.lastPrompt(), QString("open my downloads"));
+        QCOMPARE(prompt->property("text").toString(), QString());
+
+        // Shift+Enter is a new line, not a send.
+        type(window, "a");
+        QTest::keyClick(window, Qt::Key_Return, Qt::ShiftModifier);
+        QCOMPARE(prompt->property("text").toString(), QString("a\n"));
+
+        // The pill's buttons open an agent workspace and the settings, and
+        // the cursor's overlay comes and goes with the cursor.
+        auto click = [&](const char *name) {
+            auto *button = item(window->contentItem(), name);
+            QVERIFY(button);
+            QTest::mouseClick(window, Qt::LeftButton, {},
+                              button->mapToScene({button->width() / 2, button->height() / 2}).toPoint());
+        };
+        click("workspaceButton");
+        QCOMPARE(workspaces.names(), QStringList{"agent-1"});
+        cursor.runDemo();
+        QVERIFY(cursor.demoRunning());
+        QTRY_VERIFY(cursorWindow->isVisible());
+        QCOMPARE(cursor.area(), QSizeF(cursorWindow->size()));
+        // The drawn pointer starts where the cursor appeared and follows it.
+        auto *pointer = item(cursorWindow->contentItem(), "agentPointer");
+        QVERIFY(pointer);
+        const QPointF home = cursor.demoScript().first().point;
+        QCOMPARE(QPointF(pointer->x(), pointer->y()), home);
+        QTRY_VERIFY_WITH_TIMEOUT(QLineF(QPointF(pointer->x(), pointer->y()), home).length() > 100, 3000);
+        cursor.stopDemo();
+        QVERIFY(!cursor.demoRunning());
+        QTRY_VERIFY_WITH_TIMEOUT(!cursorWindow->isVisible(), 5000);
+        // Offscreen, showing the overlay took focus, which on Wayland it can't.
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        // Settings pop out in place of the prompt, and pick the agent and
+        // where it works.
+        click("settingsButton");
+        QVERIFY(backend.settingsOpen());
+        QVERIFY(!backend.drawerOpen());
+        QTRY_VERIFY(!drawer->isVisible());
+        auto *settingsDrawer = item(window->contentItem(), "settingsDrawer");
+        QTRY_VERIFY(settingsDrawer->isVisible());
+        QTRY_VERIFY(settingsDrawer->property("p").toReal() > 0.99);
+        QTRY_VERIFY(backend.inputRegion().contains(QPoint(int(settingsDrawer->property("openX").toReal()) + 10,
+                                                          int(settingsDrawer->property("openY").toReal()) + 10)));
+        QTest::qWait(400);
+        click("chip-opencode");
+        QCOMPARE(settings.backend(), QString("opencode"));
+        click("chip-screen");
+        QCOMPARE(settings.workplace(), QString("screen"));
+        QCOMPARE(item(window->contentItem(), "visionStatus")->property("text").toString(),
+                 QString("Not in the model catalog, so Skyhand can't tell whether it sees."));
+        settings.setBackend("codex");
+        QCOMPARE(item(window->contentItem(), "visionStatus")->property("text").toString(),
+                 QString("Sees images, so it can use the screen."));
+
+        // Escape closes the drawer, and hide slides the pill away and unmaps it.
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(!backend.settingsOpen());
+        QTRY_VERIFY(!settingsDrawer->isVisible());
+        auto *hideButton = item(window->contentItem(), "hideButton");
+        QTest::mouseClick(window, Qt::LeftButton, {}, hideButton->mapToScene({20, 20}).toPoint());
+        QVERIFY(!backend.shown());
+        QTRY_VERIFY_WITH_TIMEOUT(!window->isVisible(), 5000);
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+};
+
+QTEST_MAIN(SkyhandTests)
+#include "skyhand_tests.moc"
