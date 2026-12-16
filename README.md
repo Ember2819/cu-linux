@@ -10,30 +10,97 @@ cursor of its own shows where it's pointing.
 
 ![Skyhand's pill with the prompt drawer open](docs/screenshot.png)
 
-## Install
+## Testing Skyhand
 
-Skyhand is an Arch package, so on Omarchy it installs like any other app and
-pacman brings what it needs (`grim`, `wtype`, `sway`, `layer-shell-qt`):
+Thanks for trying it. Skyhand is early, so expect rough edges, and tell us
+about them.
+
+### What you need
+
+- Omarchy (or another Arch setup running Hyprland) on an x86_64 machine.
+- Codex or OpenCode, signed in, with a model that can see images. Skyhand
+  works from screenshots, so it refuses models that can't.
+
+### 1. Install Skyhand
+
+Run this in a terminal. It downloads the latest release and installs it with
+pacman, which asks for your password and brings what Skyhand needs (`grim`,
+`wtype`, `sway`, `layer-shell-qt`):
 
 ```
 curl -fsSL https://raw.githubusercontent.com/Ember2819/cu-linux/master/install.sh | bash
 ```
 
-or download `skyhand-<version>-x86_64.pkg.tar.zst` from the
-[latest release](https://github.com/Ember2819/cu-linux/releases/latest) and run
-`sudo pacman -U skyhand-*.pkg.tar.zst`. Then open Skyhand from the app
-launcher. The first time, the settings come out: pick Codex or OpenCode (install
-one with `sudo pacman -S openai-codex` or `sudo pacman -S opencode`, and sign
-in to it once in a terminal), and add a keyboard shortcut on the App page.
+Or do it by hand: download `skyhand-<version>-x86_64.pkg.tar.zst` from the
+[latest release](https://github.com/Ember2819/cu-linux/releases/latest), then
+run `sudo pacman -U skyhand-*.pkg.tar.zst`.
+
+### 2. Install an agent and sign in
+
+Skyhand doesn't come with a model. It drives an agent CLI you already have, on
+your own account. Pick one:
+
+```
+sudo pacman -S openai-codex   # then run: codex login
+sudo pacman -S opencode       # then run: opencode auth login
+```
+
+Sign in once in a terminal. Skyhand uses the same sign-in.
+
+### 3. Open it
+
+Open **Skyhand** from the app launcher. The pill shows on the right edge of the
+screen, and the first time, the settings open with it:
+
+- On the **Agent** page, pick Codex or OpenCode. Leave the model empty to use
+  the CLI's default, or name one. The line under it says whether that model can
+  see.
+- On the **App** page, tap **Add a shortcut**. `Super + H` then shows and hides
+  the pill, and `Super + Shift + H` opens it with the prompt ready. Turn on
+  **Start Skyhand when I log in** if you want it there every time.
+
+### 4. Try it
+
+Tap the **T** on the pill (or press `Super + Shift + H`), type something like
+"open the calculator and work out 42 + 13", and press Enter. The agent works on
+an agent workspace of its own, shown in blue on the bar, so you can keep using
+your computer. Tap the status line in the drawer to go watch. Say "on my
+screen" in the prompt to have it use your screen instead. You can follow up
+("now add 13 to that") and it remembers the conversation.
 
 ### Updates
 
-Skyhand checks the releases here once a day (turn that off on the App page in
-settings). When there's a new one, a dot shows on the settings button, and
-**Update and restart** downloads the package, checks it against GitHub's
-checksum, installs it with `pkexec pacman -U` (polkit asks for your password;
-without a polkit agent, a terminal opens to run `sudo` instead) and restarts
-Skyhand. A copy built from source says there's an update but leaves it to you.
+Skyhand checks for new releases once a day. When there is one, a dot shows on
+the settings button. Open the **App** page and tap **Update and restart**. It
+asks for your password, installs the new version and restarts. Turn the daily
+check off on the same page if you'd rather check yourself.
+
+Behind the scenes, it downloads the package, checks it against GitHub's
+checksum, installs it with `pkexec pacman -U` (without a polkit agent, a
+terminal opens to run `sudo` instead) and restarts Skyhand. A copy built from
+source says there's an update but leaves installing it to you.
+
+### Reporting a problem
+
+[Open an issue](https://github.com/Ember2819/cu-linux/issues/new) with:
+
+- what you asked it to do, and what happened instead;
+- the version, from the **App** page or `skyhand --version`;
+- if the agent misbehaved, `~/.local/state/skyhand/last-run.log`, which has the
+  last prompt and the agent's output. Read it before you attach it, since it
+  includes what you typed.
+
+### Uninstalling
+
+```
+sudo pacman -R skyhand
+rm -rf ~/.config/skyhand ~/.config/omarchy/plugins/skyhand.agents ~/.config/autostart/skyhand.desktop
+```
+
+If you added the shortcut, delete the two `Skyhand` lines from
+`~/.config/hypr/bindings.lua`.
+
+## The pill
 
 - **Mic**: opens the prompt and starts the dictation app you picked with
   `omarchy default dictation` (Superwhisper, Voxtype or Hex), through
