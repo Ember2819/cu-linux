@@ -8,7 +8,7 @@ dictation app or typed into a cloud that drops out of it, and an agent does it:
 Codex, OpenCode or Claude Code, driving the computer through Skyhand's tools while a fluffy
 cursor of its own shows where it's pointing.
 
-![Skyhand's pill with the prompt drawer open](docs/screenshot.png)
+<img src="docs/screenshot.png" width="345" alt="Skyhand's pill with the prompt drawer open, light"> <img src="docs/screenshot-dark.png" width="345" alt="Skyhand's settings, on the Look page, dark">
 
 ## Testing Skyhand
 
@@ -187,7 +187,7 @@ draws it there. `skyhand demo` sends it around the screen to look at.
 
 ## Settings
 
-Two pages (Ctrl+Tab switches between them), saved in
+Three pages (Ctrl+Tab goes to the next), saved in
 `~/.config/skyhand/settings.json`.
 
 **Agent**
@@ -206,6 +206,17 @@ Two pages (Ctrl+Tab switches between them), saved in
   next free keys), after backing the file up.
 - **Start Skyhand when I log in**: an XDG autostart entry.
 - **Updates**: the version, a check, and the update button.
+
+**Look**
+
+- **Appearance**: System, Light or Dark. System follows the Omarchy theme's
+  light or dark (its `colors.toml` `mode`, a `light.mode` file, or a light
+  background, as Omarchy decides it), live when you switch themes, and the
+  desktop's colour scheme without Omarchy. Dither's other modes work too, set
+  as `"appearance"` in `settings.json`: `soft` (light, low glare), `white` and
+  `black` (dark on true black).
+- **Palette**: one of Dither's six: Slate (the default), Graphite, Moss, Dune,
+  Plum or Harbor.
 
 The first time it runs, Skyhand also copies the bar widget into
 `~/.config/omarchy/plugins/` and turns it on. If you remove it, it stays gone.
@@ -266,16 +277,36 @@ hidden. Closing an agent workspace from the bar ends its agent desktop.
 
 ## Design
 
-The look is Material 3 Expressive, light and cloudy: white-to-sky-blue bodies
-with a soft blue glow, deep-blue ink, spring motion that overshoots a little,
-and a slow bob, like a balloon. The shapes come from
-[Dither](https://silaslunsford.me/dither-design/)'s expressive set, ported to
-C++ in `src/shapes.cpp`. Only the approved ones are included: cookie 4, 6, 9
-and 12, clover 4 and 8, square, triangle, hexagon and gem. Buttons morph
-between them when they turn on (the mic goes from cookie 9 to clover 8 while
-listening, and the text button from cookie 6 to square while the drawer is
-open). There is no dither layer yet. The typeface is Google Sans Flex with its
-roundness axis turned all the way up.
+Skyhand is built on [Dither](https://github.com/sifi11/dither-design), a
+pixel-expressive design system: Material 3's expressive shapes and springs,
+passed through an 8×8 Bayer matrix. Its tokens are vendored in
+`share/dither/dither.tokens.json`, the single source of truth, and
+`src/dither.cpp` brings them to Qt Quick; to update Dither, copy that file in.
+
+- **Colour**: Dither's colour roles, in its six palettes and five modes, light
+  and dark. Flat and quiet: the pill and the drawers are one surface with a
+  1px hairline round the whole cloud, puffs and all, instead of a glow, and
+  there's one accent, for what's active. Hovered controls take a flat tint of
+  their content colour; nothing ripples.
+- **The pixel layer**: wherever something would fade, it dithers. A drawer's
+  contents develop cell by cell in the Bayer matrix's order as it opens, and
+  the ripples round the mic and the text button dissolve the same way
+  (`DitherFade.qml`: the threshold mask in `DitherMask`, and MultiEffect's
+  mask threshold animated over it, so cells are whole device pixels).
+- **Shapes**: Dither's expressive set, ported to C++ in `src/shapes.cpp`. Only
+  the approved ones are included: cookie 4, 6, 9 and 12, clover 4 and 8,
+  square, triangle, hexagon and gem. Buttons morph between them when they turn
+  on (the mic goes from cookie 9 to clover 8 while listening, and the text
+  button from cookie 6 to square while the drawer is open); chips square off
+  a little when picked.
+- **Motion**: Dither's named springs (snappy, gentle, sheet, bouncy, springy,
+  press), turned from Compose's stiffness and damping ratio into
+  SpringAnimation's (`DitherSpring.qml`), plus a slow bob, like a balloon.
+- **Type**: Geist for words and Geist Mono for the upper-case labels over each
+  group of settings, on Dither's type scale.
+
+The agent's cursor keeps its own white pointer and blue glow in every theme,
+so it reads over whatever window it points at.
 
 ## Build
 

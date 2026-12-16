@@ -69,7 +69,7 @@ Window {
         width: 56
         height: 56
         shape: "cookie12"
-        color: Sky.primary
+        color: Sky.cursorTag
         opacity: 0
         scale: 0.3
         ParallelAnimation {
@@ -128,7 +128,7 @@ Window {
                 layer.effect: MultiEffect {
                     autoPaddingEnabled: true
                     shadowEnabled: true
-                    shadowColor: Sky.glow
+                    shadowColor: Sky.cursorGlow
                     shadowOpacity: 0.85
                     shadowBlur: 1.0
                     blurMax: 32
@@ -157,9 +157,9 @@ Window {
                         PathSvg { path: arrow.outline }
                     }
                     ShapePath {
-                        strokeColor: Sky.cloudTop
+                        strokeColor: Sky.cursorBody
                         strokeWidth: 3
-                        fillColor: Sky.cloudTop
+                        fillColor: Sky.cursorBody
                         joinStyle: ShapePath.RoundJoin
                         capStyle: ShapePath.RoundCap
                         PathSvg { path: arrow.outline }
@@ -175,19 +175,18 @@ Window {
                     height: 28
                     radius: height / 2
                     gradient: Gradient {
-                        GradientStop { position: 0; color: Sky.primary }
-                        GradientStop { position: 1; color: Sky.primaryHover }
+                        GradientStop { position: 0; color: Sky.cursorTag }
+                        GradientStop { position: 1; color: Sky.cursorTagEnd }
                     }
 
                     Text {
                         id: label
                         anchors.centerIn: parent
                         text: "Skyhand"
-                        color: Sky.primaryInk
-                        font.family: Sky.font
+                        color: Sky.cursorTagInk
+                        font.family: Sky.cursorFont
                         font.pixelSize: 13
                         font.weight: Font.DemiBold
-                        font.variableAxes: { "ROND": 100 }
                     }
                 }
             }

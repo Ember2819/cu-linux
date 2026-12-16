@@ -20,7 +20,7 @@ Window {
     // 1 on screen, 0 slid off the right edge. The window unmaps once it's off,
     // so a hidden pill neither shows nor catches anything.
     property real reveal: backend.shown ? 1 : 0
-    Behavior on reveal { SpringAnimation { spring: 3; damping: 0.34; epsilon: 0.004 } }
+    Behavior on reveal { DitherSpring { kind: "sheet"; epsilon: 0.004 } }
     onRevealChanged: if (!backend.shown && reveal <= 0.02) win.visible = false
 
     Connections {
@@ -68,7 +68,7 @@ Window {
     }
 
     // `omarchy agent look` grabs the window offscreen, where nothing is behind
-    // it; a desktop-ish backdrop shows the glow as it looks on screen.
+    // it; a desktop-ish backdrop shows the pill as it looks on screen.
     Rectangle {
         anchors.fill: parent
         visible: lookMode
@@ -91,7 +91,7 @@ Window {
             objectName: "drawer"
 
             property real p: backend.drawerOpen ? 1 : 0
-            Behavior on p { SpringAnimation { spring: 3.4; damping: 0.3; epsilon: 0.002 } }
+            Behavior on p { DitherSpring { kind: "springy" } }
 
             readonly property real openWidth: 320
             readonly property real openHeight: 18 + (reply.visible ? reply.height + 12 : 0) + scroller.height + 10 + 44 + 16
@@ -105,7 +105,7 @@ Window {
             y: fromY + (openY - fromY) * p + win.bob
             width: Math.max(0, textButton.width + (openWidth - textButton.width) * p)
             height: Math.max(0, textButton.height + (openHeight - textButton.height) * p)
-            Behavior on height { enabled: drawer.p > 0.99; SpringAnimation { spring: 4; damping: 0.4 } }
+            Behavior on height { enabled: drawer.p > 0.99; DitherSpring { kind: "snappy"; epsilon: 0.25 } }
 
             CloudBody {
                 anchors.fill: parent
@@ -119,11 +119,12 @@ Window {
                 ]
             }
 
-            Item {
+            // What's inside develops in Bayer order as the drawer opens.
+            DitherFade {
                 id: drawerContent
                 anchors.fill: parent
                 clip: true
-                opacity: Math.max(0, Math.min(1, (drawer.p - 0.55) / 0.45))
+                amount: Math.max(0, Math.min(1, (drawer.p - 0.55) / 0.45))
 
                 // What the agent said when it finished, or why it couldn't run.
                 Text {
@@ -138,9 +139,9 @@ Window {
                     maximumLineCount: 8
                     elide: Text.ElideRight
                     color: agent.problem ? Sky.problem : Sky.ink
-                    font.family: Sky.font
-                    font.pixelSize: 15
-                    font.variableAxes: { "ROND": 100 }
+                    font: Sky.bodyFont
+                    lineHeight: 21
+                    lineHeightMode: Text.FixedHeight
                     text: agent.problem || agent.answer
                 }
 
@@ -163,9 +164,7 @@ Window {
                         selectedTextColor: Sky.ink
                         wrapMode: TextEdit.Wrap
                         padding: 0
-                        font.family: Sky.font
-                        font.pixelSize: 18
-                        font.variableAxes: { "ROND": 100 }
+                        font: Sky.promptFont
                         background: null
 
                         onTextChanged: {
@@ -196,9 +195,7 @@ Window {
                     wrapMode: Text.Wrap
                     maximumLineCount: 3
                     elide: Text.ElideRight
-                    font.family: Sky.font
-                    font.pixelSize: 13
-                    font.variableAxes: { "ROND": 100 }
+                    font: Sky.smallFont
                     textFormat: Text.PlainText
                     color: backend.problem || workspaces.problem ? Sky.problem
                          : agent.running ? Sky.primary : Sky.inkSoft
@@ -297,23 +294,28 @@ Window {
                     width: 56
                     height: 56
 
-                    // While listening, ripples of the mic's shape spread out from it.
+                    // While listening, ripples of the mic's shape spread out
+                    // from it, dissolving as they go.
                     Repeater {
                         model: 2
-                        delegate: SkyShape {
+                        delegate: DitherFade {
                             id: ripple
                             required property int index
                             anchors.fill: parent
-                            shape: "cookie12"
-                            color: Sky.primary
                             visible: backend.listening
-                            opacity: 0
+                            amount: 0
+                            SkyShape {
+                                id: rippleShape
+                                anchors.fill: parent
+                                shape: "cookie12"
+                                color: Sky.primary
+                            }
                             ParallelAnimation {
                                 running: backend.listening
                                 loops: Animation.Infinite
                                 NumberAnimation { target: ripple; property: "scale"; from: 1; to: 1.5; duration: 1600; easing.type: Easing.OutCubic }
-                                NumberAnimation { target: ripple; property: "opacity"; from: 0.35; to: 0; duration: 1600; easing.type: Easing.OutCubic }
-                                NumberAnimation { target: ripple; property: "rotation"; from: ripple.index * 30; to: ripple.index * 30 + 60; duration: 1600 }
+                                NumberAnimation { target: ripple; property: "amount"; from: 0.5; to: 0; duration: 1600; easing.type: Easing.OutCubic }
+                                NumberAnimation { target: rippleShape; property: "rotation"; from: ripple.index * 30; to: ripple.index * 30 + 60; duration: 1600 }
                             }
                         }
                     }
@@ -345,21 +347,25 @@ Window {
                     // from the button that opens its drawer.
                     Repeater {
                         model: 2
-                        delegate: SkyShape {
+                        delegate: DitherFade {
                             id: working
                             required property int index
                             anchors.fill: parent
                             z: -1
-                            shape: "cookie6"
-                            color: Sky.primary
                             visible: agent.running && !backend.drawerOpen
-                            opacity: 0
+                            amount: 0
+                            SkyShape {
+                                id: workingShape
+                                anchors.fill: parent
+                                shape: "cookie6"
+                                color: Sky.primary
+                            }
                             ParallelAnimation {
                                 running: working.visible
                                 loops: Animation.Infinite
                                 NumberAnimation { target: working; property: "scale"; from: 1; to: 1.45; duration: 1800; easing.type: Easing.OutCubic }
-                                NumberAnimation { target: working; property: "opacity"; from: 0.3; to: 0; duration: 1800; easing.type: Easing.OutCubic }
-                                NumberAnimation { target: working; property: "rotation"; from: working.index * 30; to: working.index * 30 + 60; duration: 1800 }
+                                NumberAnimation { target: working; property: "amount"; from: 0.45; to: 0; duration: 1800; easing.type: Easing.OutCubic }
+                                NumberAnimation { target: workingShape; property: "rotation"; from: working.index * 30; to: working.index * 30 + 60; duration: 1800 }
                             }
                         }
                     }
@@ -417,7 +423,7 @@ Window {
                         height: 12
                         radius: 6
                         color: Sky.primary
-                        border.color: Sky.cloudTop
+                        border.color: Sky.body
                         border.width: 2
                     }
                 }
@@ -433,7 +439,7 @@ Window {
                         height: 40
                         shape: "hexagon"
                         fill: Sky.containerLow
-                        fillHover: Sky.container
+                        fillHover: Sky.containerLowHover
                         ink: Sky.inkSoft
                         icon: Sky.iconHide
                         iconSize: 20

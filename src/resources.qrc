@@ -7,8 +7,12 @@
         <file alias="SkyButton.qml">SkyButton.qml</file>
         <file alias="Glyph.qml">Glyph.qml</file>
         <file alias="SettingsDrawer.qml">SettingsDrawer.qml</file>
+        <file alias="DitherFade.qml">DitherFade.qml</file>
+        <file alias="DitherSpring.qml">DitherSpring.qml</file>
+        <file alias="dither/dither.tokens.json">../share/dither/dither.tokens.json</file>
         <file alias="skyhand.svg">../share/skyhand.svg</file>
-        <file alias="fonts/GoogleSansFlex.ttf">../share/fonts/GoogleSansFlex.ttf</file>
+        <file alias="fonts/Geist.ttf">../share/fonts/Geist.ttf</file>
+        <file alias="fonts/GeistMono.ttf">../share/fonts/GeistMono.ttf</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>
     </qresource>

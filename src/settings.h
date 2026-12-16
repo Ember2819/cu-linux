@@ -2,10 +2,11 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
 
 // What the user picked in the settings drawer: which agent CLI drives Skyhand,
-// which model it uses, and where the agent works by default. Kept in
-// ~/.config/skyhand/settings.json.
+// which model it uses, where the agent works by default, and how Skyhand
+// looks. Kept in ~/.config/skyhand/settings.json.
 class Settings : public QObject {
     Q_OBJECT
     // "codex" or "opencode".
@@ -17,6 +18,11 @@ class Settings : public QObject {
     Q_PROPERTY(QString workplace READ workplace WRITE setWorkplace NOTIFY changed)
     // Whether Skyhand looks for a new release once a day.
     Q_PROPERTY(bool checkUpdates READ checkUpdates WRITE setCheckUpdates NOTIFY changed)
+    // "system", which follows the Omarchy theme's light or dark, or one of
+    // Dither's modes: "light", "soft", "white", "dark" or "black".
+    Q_PROPERTY(QString appearance READ appearance WRITE setAppearance NOTIFY changed)
+    // One of Dither's palettes: slate, graphite, moss, dune, plum or harbor.
+    Q_PROPERTY(QString palette READ palette WRITE setPalette NOTIFY changed)
 
 public:
     explicit Settings(const QString &file = defaultFile(), QObject *parent = nullptr);
@@ -31,6 +37,13 @@ public:
     void setWorkplace(const QString &workplace);
     bool checkUpdates() const { return m_checkUpdates; }
     void setCheckUpdates(bool check);
+    QString appearance() const { return m_appearance; }
+    void setAppearance(const QString &appearance);
+    QString palette() const { return m_palette; }
+    void setPalette(const QString &palette);
+
+    static QStringList appearances();
+    static QStringList palettes();
 
 signals:
     void changed();
@@ -44,4 +57,6 @@ private:
     QString m_model;
     QString m_workplace = "agent-workspace";
     bool m_checkUpdates = true;
+    QString m_appearance = "system";
+    QString m_palette = "slate";
 };

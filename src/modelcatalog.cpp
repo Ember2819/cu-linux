@@ -168,7 +168,7 @@ QString ModelCatalog::vision(const QString &backend, const QString &model) const
         const QString name = key.remove(suffix);
         if (name.isEmpty() || aliases.contains(name) || name.startsWith("claude-"))
             return "yes";
-        // Anything else is another vendor's model, found as anthropic/<model>.
+        // Anything else is looked up in the catalog as anthropic/<model>.
         key = "anthropic/" + (name.startsWith("anthropic/") ? name.mid(10) : name);
     }
     if (key.isEmpty())

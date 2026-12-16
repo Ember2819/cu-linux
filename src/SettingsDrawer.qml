@@ -18,7 +18,7 @@ Item {
     readonly property real tailY: Math.max(14, Math.min(openHeight - 38, from.y + from.height / 2 - openY - 12))
 
     property real p: backend.settingsOpen ? 1 : 0
-    Behavior on p { SpringAnimation { spring: 3.4; damping: 0.3; epsilon: 0.002 } }
+    Behavior on p { DitherSpring { kind: "springy" } }
 
     property string tab: "agent"
 
@@ -31,13 +31,14 @@ Item {
     width: Math.max(0, from.width + (openWidth - from.width) * p)
     height: Math.max(0, from.height + (openHeight - from.height) * p)
     // Switching pages, it grows or shrinks to fit, springily.
-    Behavior on height { enabled: drawer.p > 0.99; SpringAnimation { spring: 4; damping: 0.4 } }
+    Behavior on height { enabled: drawer.p > 0.99; DitherSpring { kind: "snappy"; epsilon: 0.25 } }
 
-    // Ctrl+Tab goes to the other page.
+    // Ctrl+Tab goes to the next page.
+    readonly property var tabs: ["agent", "app", "look"]
     Shortcut {
         sequence: "Ctrl+Tab"
         enabled: backend.settingsOpen
-        onActivated: drawer.tab = drawer.tab === "agent" ? "app" : "agent"
+        onActivated: drawer.tab = drawer.tabs[(drawer.tabs.indexOf(drawer.tab) + 1) % drawer.tabs.length]
     }
 
     Connections {
@@ -50,7 +51,8 @@ Item {
 
     onPChanged: if (p > 0.99 && !backend.settingsOpen) modelField.focus = false
 
-    // A choice among a few, as a row of chips.
+    // A choice among a few, as a row of Dither chips: outlined at rest, and
+    // filled with the accent and squared off a little when picked.
     component Chips: Row {
         id: chips
         property var options: []
@@ -66,11 +68,14 @@ Item {
                 objectName: "chip-" + modelData.value
                 width: chipLabel.implicitWidth + 28
                 height: 34
-                radius: height / 2
-                color: selected ? Sky.primary : chipHover.hovered ? Sky.containerHover : Sky.container
-                scale: chipTap.pressed ? 0.92 : 1
+                radius: selected ? height * 0.28 : chipTap.pressed ? height * 0.22 : height / 2
+                color: selected ? Sky.primary : chipHover.hovered ? Sky.containerHover : "transparent"
+                border.width: 1
+                border.color: selected ? Sky.primary : Sky.edge
+                scale: chipTap.pressed ? Dither.pressScale.chip : 1
                 Behavior on color { ColorAnimation { duration: 160 } }
-                Behavior on scale { SpringAnimation { spring: 6; damping: 0.28; epsilon: 0.002 } }
+                Behavior on radius { DitherSpring { kind: "springy"; epsilon: 0.05 } }
+                Behavior on scale { DitherSpring { kind: "press" } }
 
                 Accessible.role: Accessible.RadioButton
                 Accessible.name: modelData.label
@@ -81,11 +86,8 @@ Item {
                     anchors.centerIn: parent
                     textFormat: Text.PlainText
                     text: chip.modelData.label
-                    color: chip.selected ? Sky.primaryInk : Sky.ink
-                    font.family: Sky.font
-                    font.pixelSize: 14
-                    font.weight: Font.Medium
-                    font.variableAxes: { "ROND": 100 }
+                    color: chip.selected ? Sky.primaryInk : Sky.inkSoft
+                    font: Sky.buttonFont
                 }
                 HoverHandler { id: chipHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { id: chipTap; onTapped: chips.picked(chip.modelData.value) }
@@ -98,25 +100,26 @@ Item {
         wrapMode: Text.Wrap
         textFormat: Text.PlainText
         color: Sky.inkFaint
-        font.family: Sky.font
-        font.pixelSize: 12
-        font.variableAxes: { "ROND": 100 }
+        font: Sky.smallFont
     }
 
-    // A button with words on it.
+    // A button with words on it: filled with the accent, or tonal.
     component PillButton: Rectangle {
         id: pillButton
         property string text
         property bool primary: false
         signal clicked()
         width: pillLabel.implicitWidth + 32
-        height: 36
-        radius: height / 2
-        opacity: enabled ? 1 : 0.5
+        height: Dither.size.buttonCompact
+        radius: pillTap.pressed ? height * 0.24 : height / 2
+        opacity: enabled ? 1 : Sky.disabledOpacity
         color: primary ? (pillHover.hovered ? Sky.primaryHover : Sky.primary)
                        : (pillHover.hovered ? Sky.containerHover : Sky.container)
-        scale: pillTap.pressed ? 0.93 : 1
-        Behavior on scale { SpringAnimation { spring: 6; damping: 0.28; epsilon: 0.002 } }
+        border.width: primary ? 0 : 1
+        border.color: Sky.edge
+        scale: pillTap.pressed ? Dither.pressScale.button : 1
+        Behavior on radius { DitherSpring { kind: "press"; epsilon: 0.05 } }
+        Behavior on scale { DitherSpring { kind: "press" } }
         Accessible.role: Accessible.Button
         Accessible.name: text
         Text {
@@ -125,23 +128,21 @@ Item {
             textFormat: Text.PlainText
             text: pillButton.text
             color: pillButton.primary ? Sky.primaryInk : Sky.ink
-            font.family: Sky.font
-            font.pixelSize: 14
-            font.weight: Font.Medium
-            font.variableAxes: { "ROND": 100 }
+            font: Sky.buttonFont
         }
         HoverHandler { id: pillHover; cursorShape: Qt.PointingHandCursor }
         TapHandler { id: pillTap; onTapped: if (pillButton.enabled) pillButton.clicked() }
     }
 
-    // A line of words with a switch at its end.
+    // A line of words with a Dither switch at its end: a small hollow thumb
+    // when off, which grows into a disc carrying a check when on.
     component Toggle: Item {
         id: toggle
         property string text
         property bool checked
         signal toggled()
         width: parent ? parent.width : 0
-        height: 32
+        height: 36
         Accessible.role: Accessible.CheckBox
         Accessible.name: text
         Accessible.checked: checked
@@ -154,41 +155,53 @@ Item {
             textFormat: Text.PlainText
             text: toggle.text
             color: Sky.ink
-            font.family: Sky.font
-            font.pixelSize: 14
-            font.variableAxes: { "ROND": 100 }
+            font: Sky.bodyFont
         }
         Rectangle {
             id: track
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
-            width: 48
-            height: 28
+            width: 54
+            height: 32
             radius: height / 2
-            color: toggle.checked ? Sky.primary : Sky.container
+            color: toggle.checked ? Sky.primary : Dither.colors.high
+            border.width: 2
+            border.color: toggle.checked ? Sky.primary : Sky.edge
             Behavior on color { ColorAnimation { duration: 160 } }
+            Behavior on border.color { ColorAnimation { duration: 160 } }
             Rectangle {
-                width: 20
-                height: 20
-                radius: 10
-                y: 4
-                x: toggle.checked ? track.width - width - 4 : 4
-                color: Sky.cloudTop
-                Behavior on x { SpringAnimation { spring: 5; damping: 0.35; epsilon: 0.2 } }
+                id: thumb
+                property real size: toggleTap.pressed ? (toggle.checked ? 28 : 20) : toggle.checked ? 24 : 16
+                width: size
+                height: size
+                radius: size / 2
+                x: (toggle.checked ? 38 : 16) - size / 2
+                y: (track.height - size) / 2
+                color: toggle.checked ? Sky.primaryInk : Sky.inkFaint
+                Behavior on size { DitherSpring { kind: "springy"; epsilon: 0.05 } }
+                Behavior on x { DitherSpring { kind: "springy"; epsilon: 0.05 } }
+                Behavior on color { ColorAnimation { duration: 160 } }
+                Glyph {
+                    anchors.centerIn: parent
+                    path: Sky.iconCheck
+                    size: 14
+                    color: Sky.primary
+                    opacity: toggle.checked ? 1 : 0
+                    scale: toggle.checked ? 1 : 0.6
+                    Behavior on opacity { NumberAnimation { duration: 160 } }
+                    Behavior on scale { DitherSpring { kind: "springy" } }
+                }
             }
         }
         HoverHandler { cursorShape: Qt.PointingHandCursor }
-        TapHandler { onTapped: toggle.toggled() }
+        TapHandler { id: toggleTap; onTapped: toggle.toggled() }
     }
 
+    // Upper-case mono, as Dither labels a group.
     component Heading: Text {
         textFormat: Text.PlainText
         color: Sky.inkSoft
-        font.family: Sky.font
-        font.pixelSize: 12
-        font.weight: Font.DemiBold
-        font.letterSpacing: 0.4
-        font.variableAxes: { "ROND": 100 }
+        font: Sky.overlineFont
     }
 
     CloudBody {
@@ -202,10 +215,11 @@ Item {
         ]
     }
 
-    Item {
+    // What's inside develops in Bayer order as the drawer opens.
+    DitherFade {
         anchors.fill: parent
         clip: true
-        opacity: Math.max(0, Math.min(1, (drawer.p - 0.55) / 0.45))
+        amount: Math.max(0, Math.min(1, (drawer.p - 0.55) / 0.45))
 
         Column {
             id: content
@@ -215,25 +229,28 @@ Item {
             spacing: 8
 
             Item {
+                id: header
                 width: parent.width
-                height: 40
+                // The pages go under the title when they don't fit beside it.
+                readonly property bool beside: title.implicitWidth + 12 + tabChips.implicitWidth <= width
+                height: beside ? 40 : 44 + tabChips.height + 8
                 Text {
-                    anchors.verticalCenter: parent.verticalCenter
+                    id: title
+                    y: (40 - height) / 2
                     textFormat: Text.PlainText
                     text: qsTr("Settings")
                     color: Sky.ink
-                    font.family: Sky.font
-                    font.pixelSize: 20
-                    font.weight: Font.DemiBold
-                    font.variableAxes: { "ROND": 100 }
+                    font: Sky.titleFont
                 }
-                // Two pages: the agent, and the app itself.
+                // Three pages: the agent, the app itself, and how it looks.
                 Chips {
+                    id: tabChips
                     objectName: "tabChips"
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
+                    x: header.beside ? header.width - width : 0
+                    y: header.beside ? (40 - height) / 2 : 44
                     options: [{ value: "agent", label: qsTr("Agent") },
-                              { value: "app", label: updater.state === "available" ? qsTr("App •") : qsTr("App") }]
+                              { value: "app", label: updater.state === "available" ? qsTr("App •") : qsTr("App") },
+                              { value: "look", label: qsTr("Look") }]
                     value: drawer.tab
                     onPicked: value => drawer.tab = value
                 }
@@ -277,13 +294,16 @@ Item {
 
                 Item { width: 1; height: 6 }
                 Heading { text: qsTr("Model") }
+                // A Dither field: a surface with a hairline, raised and
+                // ringed with the accent while typing.
                 Rectangle {
                     width: parent.width
-                    height: 40
-                    radius: 20
-                    color: Sky.containerLow
-                    border.color: modelField.activeFocus ? Sky.primary : Sky.cloudEdge
+                    height: 44
+                    radius: height / 2
+                    color: modelField.activeFocus ? Sky.container : Sky.containerLow
+                    border.color: modelField.activeFocus ? Sky.primary : Dither.colors.hairline
                     border.width: modelField.activeFocus ? 2 : 1
+                    Behavior on color { ColorAnimation { duration: 160 } }
 
                     TextField {
                         id: modelField
@@ -304,9 +324,7 @@ Item {
                         color: Sky.ink
                         selectionColor: Sky.selection
                         selectedTextColor: Sky.ink
-                        font.family: Sky.font
-                        font.pixelSize: 15
-                        font.variableAxes: { "ROND": 100 }
+                        font: Sky.bodyFont
                         background: null
                         onEditingFinished: settings.model = text
                         // Saved as it's typed, so the vision line below keeps up.
@@ -317,7 +335,6 @@ Item {
                 Note {
                     id: vision
                     objectName: "visionStatus"
-                    font.pixelSize: 13
                     // Bound to the catalog's revision, so it updates once it loads.
                     readonly property string answer: models.revision >= 0 ? models.vision(settings.backend, settings.model) : ""
                     readonly property bool codexDefault: settings.backend === "codex"
@@ -359,7 +376,7 @@ Item {
                 Note {
                     objectName: "shortcutNote"
                     color: Sky.ink
-                    font.pixelSize: 14
+                    font: Sky.bodyFont
                     text: integration.shortcut ? qsTr("%1 shows and hides the pill.").arg(integration.shortcut)
                                                : qsTr("No shortcut yet. Without one, the app launcher brings the pill back after you hide it.")
                 }
@@ -389,7 +406,7 @@ Item {
                 Note {
                     objectName: "updateStatus"
                     color: updater.state === "failed" || updater.problem ? Sky.problem : Sky.ink
-                    font.pixelSize: 14
+                    font: Sky.bodyFont
                     readonly property string status: {
                         switch (updater.state) {
                         case "checking": return qsTr("Checking for updates…")
@@ -429,6 +446,60 @@ Item {
                     text: qsTr("Check for updates every day")
                     checked: settings.checkUpdates
                     onToggled: settings.checkUpdates = !settings.checkUpdates
+                }
+            }
+            // The look page: Dither's light and dark, and its palettes.
+            Column {
+                width: parent.width
+                spacing: 8
+                visible: drawer.tab === "look"
+
+                Heading { text: qsTr("Appearance") }
+                Chips {
+                    objectName: "appearanceChips"
+                    options: [{ value: "system", label: qsTr("System") },
+                              { value: "light", label: qsTr("Light") },
+                              { value: "dark", label: qsTr("Dark") }]
+                    value: settings.appearance
+                    onPicked: value => settings.appearance = value
+                }
+                Note {
+                    objectName: "appearanceNote"
+                    visible: settings.appearance === "system"
+                    text: Dither.dark ? qsTr("Follows your desktop's theme, which is dark now.")
+                                      : qsTr("Follows your desktop's theme, which is light now.")
+                }
+
+                Item { width: 1; height: 6 }
+                Heading { text: qsTr("Palette") }
+                Row {
+                    objectName: "paletteSwatches"
+                    spacing: 8
+                    Repeater {
+                        model: Dither.palettes
+                        delegate: SkyButton {
+                            required property string modelData
+                            objectName: "palette-" + modelData
+                            width: 36
+                            height: 36
+                            shape: "cookie9"
+                            activeShape: "clover8"
+                            active: settings.palette === modelData
+                            fill: Dither.swatch(modelData)
+                            fillHover: Dither.tint(fill, Sky.ink, Sky.stateTint)
+                            activeFill: fill
+                            icon: active ? Sky.iconCheck : ""
+                            iconSize: 18
+                            activeInk: Sky.primaryInk
+                            label: modelData.charAt(0).toUpperCase() + modelData.slice(1)
+                            onClicked: settings.palette = modelData
+                        }
+                    }
+                }
+                Note {
+                    objectName: "paletteName"
+                    readonly property string name: settings.palette
+                    text: qsTr("%1, from Dither").arg(name.charAt(0).toUpperCase() + name.slice(1))
                 }
             }
         }

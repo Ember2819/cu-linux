@@ -1,6 +1,7 @@
 #include "shapes.h"
 
-#include <QFontDatabase>
+#include "dither.h"
+
 #include <QHash>
 #include <QPainter>
 #include <QPainterPath>
@@ -243,7 +244,15 @@ void registerSkyhandTypes() {
         return;
     done = true;
     qmlRegisterType<ShapeItem>("Skyhand", 1, 0, "SkyShape");
+    qmlRegisterType<DitherMask>("Skyhand", 1, 0, "DitherMask");
+    qmlRegisterSingletonType<Dither>("Skyhand", 1, 0, "Dither", [](QQmlEngine *, QJSEngine *) -> QObject * {
+        if (Dither *shared = Dither::shared()) {
+            QJSEngine::setObjectOwnership(shared, QJSEngine::CppOwnership);
+            return shared;
+        }
+        return new Dither;
+    });
     qmlRegisterSingletonType(QUrl("qrc:/Sky.qml"), "Skyhand", 1, 0, "Sky");
-    // Google Sans Flex, the Material 3 Expressive face, with its roundness axis.
-    QFontDatabase::addApplicationFont(":/fonts/GoogleSansFlex.ttf");
+    // Geist and Geist Mono, Dither's faces.
+    Dither::loadFonts();
 }

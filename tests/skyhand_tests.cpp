@@ -21,6 +21,7 @@
 #include "backend.h"
 #include "computer.h"
 #include "desktops.h"
+#include "dither.h"
 #include "instance.h"
 #include "integration.h"
 #include "mcpserver.h"
@@ -652,6 +653,128 @@ private slots:
         QCOMPARE(claude.backend(), QString("claude"));
     }
 
+    void settingsKeepTheLook() {
+        QTemporaryDir dir;
+        const QString file = dir.filePath("skyhand/settings.json");
+        {
+            Settings settings(file);
+            QCOMPARE(settings.appearance(), QString("system"));
+            QCOMPARE(settings.palette(), QString("slate"));
+            settings.setAppearance("dark");
+            settings.setPalette("harbor");
+            settings.setAppearance("sepia");
+            settings.setPalette("neon");
+        }
+        Settings again(file);
+        QCOMPARE(again.appearance(), QString("dark"));
+        QCOMPARE(again.palette(), QString("harbor"));
+    }
+
+    void ditherBayerMatchesDither() {
+        // Dither's web/src/core/bayer.js MATRIX, row by row.
+        const int matrix[8][8] = {{0, 32, 8, 40, 2, 34, 10, 42},  {48, 16, 56, 24, 50, 18, 58, 26},
+                                  {12, 44, 4, 36, 14, 46, 6, 38}, {60, 28, 52, 20, 62, 30, 54, 22},
+                                  {3, 35, 11, 43, 1, 33, 9, 41},  {51, 19, 59, 27, 49, 17, 57, 25},
+                                  {15, 47, 7, 39, 13, 45, 5, 37}, {63, 31, 55, 23, 61, 29, 53, 21}};
+        for (int y = 0; y < 8; ++y)
+            for (int x = 0; x < 8; ++x)
+                QCOMPARE(Dither::bayer(x, y), matrix[y][x]);
+        // The mask carries each cell's threshold as alpha, cells whole pixels.
+        const QImage tile = DitherMask::tile(2);
+        QCOMPARE(tile.size(), QSize(16, 16));
+        QCOMPARE(qAlpha(tile.pixel(0, 0)), qAlpha(tile.pixel(1, 1)));
+        QVERIFY(qAlpha(tile.pixel(0, 0)) < qAlpha(tile.pixel(2, 0)));
+        QCOMPARE(qAlpha(tile.pixel(14, 14)), int(std::lround((21 + 0.5) / 64 * 255)));
+    }
+
+    void ditherDerivesItsModes() {
+        Dither dither(nullptr, QFINDTESTDATA("../share/dither/dither.tokens.json"), QString());
+        QCOMPARE(dither.palettes(), QStringList({"slate", "graphite", "moss", "dune", "plum", "harbor"}));
+        QJsonObject slate;
+        {
+            QFile file(QFINDTESTDATA("../share/dither/dither.tokens.json"));
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            slate = QJsonDocument::fromJson(file.readAll()).object()["color"].toObject()["palettes"].toObject()["slate"].toObject();
+        }
+        // As Dither's own build derives them, in its web/src/tokens.css.
+        const auto black = Dither::modeColors(slate, "black");
+        QCOMPARE(black.value("bg"), QColor("#000000"));
+        QCOMPARE(black.value("surface"), QColor("#0B0E12"));
+        QCOMPARE(black.value("onAccent"), QColor("#000000"));
+        const auto soft = Dither::modeColors(slate, "soft");
+        QCOMPARE(soft.value("bg"), QColor("#E6EAEF"));
+        QCOMPARE(soft.value("surface"), QColor("#F1F3F6"));
+        QCOMPARE(soft.value("hairlineStrong"), QColor("#A1ABB8"));
+        QCOMPARE(soft.value("textTertiary"), QColor("#5C6778"));
+        QCOMPARE(soft.value("accentWash"), QColor("#CDD6E0"));
+        QCOMPARE(Dither::modeColors(slate, "dark").value("text"), QColor("#E6EAF0"));
+
+        // Compose's stiffness and damping ratio, in SpringAnimation's steps.
+        const QVariantMap snappy = dither.springs().value("snappy").toMap();
+        QCOMPARE(snappy.value("spring").toDouble(), 0.016 * 520);
+        QVERIFY(std::abs(snappy.value("damping").toDouble() - 0.016 * 2 * 0.82 * std::sqrt(520.0)) < 1e-9);
+        for (const QVariant &spring : dither.springs())
+            QVERIFY(spring.toMap().value("damping").toDouble() <= 1);
+
+        const QFont overline = dither.font("overline");
+        QCOMPARE(overline.family(), QString("Geist Mono"));
+        QCOMPARE(overline.pixelSize(), 11);
+        QCOMPARE(overline.capitalization(), QFont::AllUppercase);
+        QCOMPARE(dither.font("title").weight(), QFont::Weight(600));
+    }
+
+    void ditherFollowsTheSettingsAndTheTheme() {
+        QTemporaryDir dir;
+        const QString current = dir.filePath("omarchy/current");
+        QVERIFY(QDir().mkpath(current + "/theme"));
+        auto writeTheme = [&](const QByteArray &colors) {
+            QFile file(current + "/theme/colors.toml");
+            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            file.write(colors);
+        };
+        writeTheme("accent = \"#82FB9C\"\nbackground = \"#0B0C16\"\n");
+        Settings settings(dir.filePath("settings.json"));
+        Dither dither(&settings, QFINDTESTDATA("../share/dither/dither.tokens.json"), current);
+        // A dark background makes a dark theme, as Omarchy decides it.
+        QCOMPARE(dither.mode(), QString("dark"));
+        QVERIFY(dither.dark());
+        QCOMPARE(dither.color("bg"), QColor("#0B0E12"));
+
+        QSignalSpy changed(&dither, &Dither::changed);
+        settings.setAppearance("light");
+        QCOMPARE(dither.mode(), QString("light"));
+        QCOMPARE(changed.count(), 1);
+        settings.setPalette("moss");
+        QCOMPARE(dither.palette(), QString("moss"));
+        QCOMPARE(dither.color("accent"), QColor("#3B5E48"));
+        QCOMPARE(dither.swatch("dune"), QColor("#7A5532"));
+        settings.setAppearance("black");
+        QCOMPARE(dither.color("bg"), QColor("#000000"));
+
+        // Following the system, a theme switch changes it live.
+        settings.setAppearance("system");
+        QVERIFY(dither.dark());
+        writeTheme("mode = \"light\"\nbackground = \"#0B0C16\"\n");
+        QTRY_VERIFY(!dither.dark());
+        QFile::remove(current + "/theme/colors.toml");
+        writeTheme("background = \"#FAFAFA\" # paper\n");
+        QTRY_COMPARE(dither.mode(), QString("light"));
+
+        bool known = true;
+        QVERIFY(!Dither::omarchyLight(dir.filePath("nowhere"), &known));
+        QVERIFY(!known);
+        QVERIFY(QDir().mkpath(dir.filePath("marked")));
+        QFile marked(dir.filePath("marked/colors.toml"));
+        QVERIFY(marked.open(QIODevice::WriteOnly));
+        marked.write("background = \"#101010\"\n");
+        marked.close();
+        QVERIFY(!Dither::omarchyLight(dir.filePath("marked")));
+        QFile lightMode(dir.filePath("marked/light.mode"));
+        QVERIFY(lightMode.open(QIODevice::WriteOnly));
+        lightMode.close();
+        QVERIFY(Dither::omarchyLight(dir.filePath("marked")));
+    }
+
     void modelCatalogKnowsWhichModelsSee() {
         const QByteArray api = R"({
             "openai": {"models": {"gpt-5.4": {"modalities": {"input": ["text", "image"]}},
@@ -1133,6 +1256,10 @@ private slots:
         AgentRunner agent(&settings, &models, &workspaces, &cursor, fakeHyprctl(dir.path()));
         Integration integration(dir.filePath("config"), dir.filePath("integration.json"), {}, dir.filePath("share"));
         Updater updater(&settings, "someone/skyhand", {}, true);
+        // Light, whatever the desktop's theme, until the test picks dark.
+        settings.setAppearance("light");
+        Dither dither(&settings, ":/dither/dither.tokens.json", QString());
+        Dither::share(&dither);
 
         QQmlApplicationEngine engine;
         QStringList warnings;
@@ -1261,6 +1388,26 @@ private slots:
         QVERIFY(item(window->contentItem(), "updateStatus")->property("text").toString().startsWith("Skyhand " SKYHAND_VERSION));
         click("autoUpdates");
         QVERIFY(!settings.checkUpdates());
+
+        // The look page switches to dark, and to another palette, at once.
+        // Each page springs to its own height, so clicks wait for it to settle.
+        auto settled = [&] {
+            return std::abs(settingsDrawer->height() - settingsDrawer->property("openHeight").toReal()) < 0.5;
+        };
+        click("chip-look");
+        QTRY_VERIFY(item(window->contentItem(), "appearanceChips")->isVisible());
+        QTRY_VERIFY(settled());
+        click("chip-dark");
+        QCOMPARE(settings.appearance(), QString("dark"));
+        QVERIFY(dither.dark());
+        QVERIFY(!item(window->contentItem(), "appearanceNote")->isVisible());
+        QTRY_VERIFY(settled());
+        click("palette-harbor");
+        QCOMPARE(settings.palette(), QString("harbor"));
+        QCOMPARE(item(window->contentItem(), "paletteName")->property("text").toString(), QString("Harbor, from Dither"));
+        QCOMPARE(item(window->contentItem(), "send")->property("fill").value<QColor>(), dither.color("accent"));
+        click("chip-system");
+        QVERIFY(item(window->contentItem(), "appearanceNote")->isVisible());
 
         // Escape closes the drawer, and hide slides the pill away and unmaps it.
         QTest::keyClick(window, Qt::Key_Escape);
