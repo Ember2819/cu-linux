@@ -43,6 +43,14 @@ void Settings::setWorkplace(const QString &workplace) {
     emit changed();
 }
 
+void Settings::setCheckUpdates(bool check) {
+    if (check == m_checkUpdates)
+        return;
+    m_checkUpdates = check;
+    save();
+    emit changed();
+}
+
 void Settings::load() {
     QFile file(m_file);
     if (m_file.isEmpty() || !file.open(QIODevice::ReadOnly))
@@ -55,6 +63,7 @@ void Settings::load() {
     const QString workplace = object.value("workplace").toString();
     if (workplace == "agent-workspace" || workplace == "screen")
         m_workplace = workplace;
+    m_checkUpdates = object.value("checkUpdates").toBool(true);
 }
 
 void Settings::save() {
@@ -65,7 +74,7 @@ void Settings::save() {
     file.setDirectWriteFallback(false);
     if (!file.open(QIODevice::WriteOnly))
         return;
-    file.write(QJsonDocument(QJsonObject{{"backend", m_backend}, {"model", m_model}, {"workplace", m_workplace}})
+    file.write(QJsonDocument(QJsonObject{{"backend", m_backend}, {"model", m_model}, {"workplace", m_workplace}, {"checkUpdates", m_checkUpdates}})
                    .toJson());
     file.commit();
 }

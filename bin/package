@@ -1,0 +1,11 @@
+#!/bin/bash
+set -euo pipefail
+
+# Builds the Arch package from this checkout into dist/: what a release ships,
+# and what testers install with `sudo pacman -U dist/skyhand-*.pkg.tar.zst`.
+# Extra arguments go to makepkg (--nocheck to skip the tests).
+root="$(cd "$(dirname "$0")/.." && pwd)"
+mkdir -p "$root/dist" "$root/build/makepkg"
+cd "$root/packaging/arch"
+PKGDEST="$root/dist" BUILDDIR="$root/build/makepkg" makepkg --force --cleanbuild "$@"
+ls -1 "$root"/dist/skyhand-*.pkg.tar.zst

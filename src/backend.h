@@ -97,8 +97,11 @@ private:
     void setListening(bool listening);
     void setProblem(const QString &problem);
     void runDictation(const QString &action);
+    void nextDictation();
 
     QStringList m_dictation;
+    // Dictation commands waiting their turn; the first is running.
+    QStringList m_dictationQueue;
     AgentCursor *m_cursor = nullptr;
     AgentWorkspaces *m_workspaces = nullptr;
     bool m_shown = false;

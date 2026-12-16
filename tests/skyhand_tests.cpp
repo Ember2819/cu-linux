@@ -10,6 +10,8 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QTemporaryDir>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QThread>
 #include <QtTest>
 
@@ -20,11 +22,13 @@
 #include "computer.h"
 #include "desktops.h"
 #include "instance.h"
+#include "integration.h"
 #include "mcpserver.h"
 #include "modelcatalog.h"
 #include "settings.h"
 #include "shapes.h"
 #include "translator.h"
+#include "updater.h"
 
 namespace {
 
@@ -888,6 +892,126 @@ private slots:
         QCOMPARE(Computer::isolateBrowser("gnome-calculator", "/p"), QString("gnome-calculator"));
     }
 
+    void integrationFindsAndPicksShortcuts() {
+        const QByteArray binds = R"([
+            {"modmask": 64, "key": "H", "description": "Skyhand"},
+            {"modmask": 68, "key": "H", "description": "Hardware menu"},
+            {"modmask": 64, "key": "SPACE", "description": "Launcher"}
+        ])";
+        QCOMPARE(Integration::boundShortcut(binds, "Skyhand"), QString("SUPER + H"));
+        QCOMPARE(Integration::boundShortcut(binds, "Nothing"), QString());
+        QCOMPARE(Integration::freeShortcut(binds, {"SUPER + H", "SUPER + CTRL + H", "SUPER + ALT + H"}),
+                 QString("SUPER + ALT + H"));
+    }
+
+    void integrationAddsAShortcutToBindings() {
+        QTemporaryDir dir;
+        QDir(dir.path()).mkpath("config/hypr");
+        QVERIFY(write(dir.filePath("config/hypr/bindings.lua"), "-- mine\n"));
+        // A hyprctl whose binds have SUPER + H taken, and that logs reloads.
+        QVERIFY(write(dir.filePath("binds.json"), R"([{"modmask": 64, "key": "H", "description": "Hide"}])"));
+        const QString hyprctl = dir.filePath("hyprctl");
+        QVERIFY(write(hyprctl, "#!/bin/bash\nif [[ $1 == binds ]]; then cat '" + dir.filePath("binds.json").toUtf8()
+                                   + "'; else echo \"$*\" >> '" + dir.filePath("calls").toUtf8() + "'; fi\n"));
+        QFile::setPermissions(hyprctl, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        Integration integration(dir.filePath("config"), dir.filePath("state.json"), hyprctl, dir.filePath("share"));
+        QVERIFY(integration.firstRun());
+        QCOMPARE(integration.shortcut(), QString());
+        integration.addShortcut();
+        const QByteArray bindings = read(dir.filePath("config/hypr/bindings.lua"));
+        QVERIFY(bindings.startsWith("-- mine\n"));
+        QVERIFY(bindings.contains("o.bind(\"SUPER + ALT + H\", \"Skyhand\", { launch = \"skyhand toggle\" })"));
+        QVERIFY(bindings.contains("o.bind(\"SUPER + SHIFT + H\", \"Skyhand prompt\", { launch = \"skyhand prompt\" })"));
+        QVERIFY(QFileInfo::exists(dir.filePath("config/hypr/bindings.lua.bak.skyhand")));
+        QCOMPARE(read(dir.filePath("calls")), QByteArray("reload\n"));
+        // Once Hyprland has it, it's what the settings show.
+        QVERIFY(write(dir.filePath("binds.json"), R"([{"modmask": 72, "key": "H", "description": "Skyhand"}])"));
+        integration.refresh();
+        QCOMPARE(integration.shortcut(), QString("SUPER + ALT + H"));
+    }
+
+    void integrationPutsTheBarWidgetInPlaceOnce() {
+        if (QStandardPaths::findExecutable("omarchy").isEmpty())
+            QSKIP("needs Omarchy");
+        QTemporaryDir dir;
+        QDir(dir.path()).mkpath("share/shell/skyhand.agents/i18n");
+        QVERIFY(write(dir.filePath("share/shell/skyhand.agents/manifest.json"), "{}"));
+        QVERIFY(write(dir.filePath("share/shell/skyhand.agents/i18n/en.json"), "{}"));
+        const QString target = dir.filePath("config/omarchy/plugins/skyhand.agents");
+        {
+            Integration integration(dir.filePath("config"), dir.filePath("state.json"), {}, dir.filePath("share"));
+            integration.setUpBarWidget("1.0.0");
+        }
+        QVERIFY(QFileInfo::exists(target + "/i18n/en.json"));
+        // Removed by the user, it stays removed, even after an update.
+        QDir(target).removeRecursively();
+        Integration again(dir.filePath("config"), dir.filePath("state.json"), {}, dir.filePath("share"));
+        QVERIFY(!again.firstRun());
+        again.setUpBarWidget("1.1.0");
+        QVERIFY(!QFileInfo::exists(target));
+    }
+
+    void updaterReadsReleases() {
+        QVERIFY(Updater::newer("0.10.0", "0.9.3"));
+        QVERIFY(!Updater::newer("0.2.0", "0.2.0"));
+        const QByteArray json =
+            "{\"tag_name\": \"v0.3.0\", \"html_url\": \"https://github.com/o/r/releases/tag/v0.3.0\", \"assets\": ["
+            "{\"name\": \"skyhand-0.3.0-1-aarch64.pkg.tar.zst\", \"browser_download_url\": \"https://x/arm\"},"
+            "{\"name\": \"skyhand-0.3.0-1-x86_64.pkg.tar.zst\", \"browser_download_url\": \"https://x/amd\","
+            " \"digest\": \"sha256:abc\"}]}";
+        const Updater::Release release = Updater::parseRelease(json, "x86_64");
+        QCOMPARE(release.version, QString("0.3.0"));
+        QCOMPARE(release.download, QString("https://x/amd"));
+        QCOMPARE(release.digest, QString("sha256:abc"));
+        QVERIFY(!Updater::parseRelease(json, "riscv64").valid());
+        QVERIFY(!Updater::parseRelease("{\"tag_name\": \"v9.0.0\", \"prerelease\": true, \"assets\": []}").valid());
+    }
+
+    void updaterChecksGitHub() {
+        // A stand-in for GitHub's API, answering each request with the next reply.
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QList<QByteArray> replies{
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        };
+        const QByteArray release =
+            QJsonDocument(QJsonObject{
+                              {"tag_name", "v99.0.0"},
+                              {"html_url", "https://x"},
+                              {"assets", QJsonArray{QJsonObject{
+                                             {"name", "skyhand-99.0.0-1-" + Updater::currentArch() + ".pkg.tar.zst"},
+                                             {"browser_download_url", "https://x/p"}}}}})
+                .toJson(QJsonDocument::Compact);
+        replies << "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                       + QByteArray::number(release.size()) + "\r\nConnection: close\r\n\r\n" + release;
+        replies << replies.last();
+        QStringList paths;
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            QTcpSocket *socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                const QByteArray request = socket->readAll();
+                paths << QString::fromLatin1(request.split(' ').value(1));
+                socket->write(replies.takeFirst());
+                socket->disconnectFromHost();
+            });
+        });
+        QTemporaryDir dir;
+        Settings settings(dir.filePath("settings.json"));
+        const QString api = QString("http://127.0.0.1:%1").arg(server.serverPort());
+        Updater updater(&settings, "someone/skyhand", api, true);
+        QCOMPARE(updater.state(), QString("idle"));
+        updater.check();
+        QTRY_COMPARE(updater.state(), QString("none"));
+        QCOMPARE(paths.first(), QString("/repos/someone/skyhand/releases/latest"));
+        updater.check();
+        QTRY_COMPARE(updater.state(), QString("available"));
+        QCOMPARE(updater.latest(), QString("99.0.0"));
+        // Built from source, a package can't replace it.
+        Updater source(&settings, "someone/skyhand", api, false);
+        source.check();
+        QTRY_COMPARE(source.state(), QString("source"));
+    }
+
     void windowOpensTheDrawerAndSends() {
         // A temp language, so the test never depends on the desktop's.
         QTemporaryDir dir;
@@ -900,6 +1024,8 @@ private slots:
         Settings settings(dir.filePath("settings.json"));
         ModelCatalog models(dir.filePath("vision.json"), {}, dir.path());
         AgentRunner agent(&settings, &models, &workspaces, &cursor, fakeHyprctl(dir.path()));
+        Integration integration(dir.filePath("config"), dir.filePath("integration.json"), {}, dir.filePath("share"));
+        Updater updater(&settings, "someone/skyhand", {}, true);
 
         QQmlApplicationEngine engine;
         QStringList warnings;
@@ -914,6 +1040,8 @@ private slots:
         engine.rootContext()->setContextProperty("settings", &settings);
         engine.rootContext()->setContextProperty("models", &models);
         engine.rootContext()->setContextProperty("agent", &agent);
+        engine.rootContext()->setContextProperty("integration", &integration);
+        engine.rootContext()->setContextProperty("updater", &updater);
         engine.rootContext()->setContextProperty("lookMode", false);
         engine.load(QUrl("qrc:/Main.qml"));
         engine.load(QUrl("qrc:/CursorOverlay.qml"));
@@ -1012,6 +1140,20 @@ private slots:
         settings.setBackend("codex");
         QCOMPARE(item(window->contentItem(), "visionStatus")->property("text").toString(),
                  QString("Sees images, so it can use the screen."));
+
+        // The app page has the shortcut, starting at login and updates.
+        click("chip-app");
+        QTRY_VERIFY(item(window->contentItem(), "shortcutNote")->isVisible());
+        QVERIFY(item(window->contentItem(), "addShortcut")->isVisible());
+        QTest::qWait(300);
+        click("startAtLogin");
+        QVERIFY(integration.startAtLogin());
+        QVERIFY(QFileInfo::exists(dir.filePath("config/autostart/skyhand.desktop")));
+        click("startAtLogin");
+        QVERIFY(!integration.startAtLogin());
+        QVERIFY(item(window->contentItem(), "updateStatus")->property("text").toString().startsWith("Skyhand " SKYHAND_VERSION));
+        click("autoUpdates");
+        QVERIFY(!settings.checkUpdates());
 
         // Escape closes the drawer, and hide slides the pill away and unmaps it.
         QTest::keyClick(window, Qt::Key_Escape);

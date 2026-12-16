@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.21)
-project(skyhand LANGUAGES C CXX)
+project(skyhand VERSION 0.2.0 LANGUAGES C CXX)
+
+# Where the in-app updater looks for releases, as owner/repository on GitHub.
+set(SKYHAND_UPDATE_REPO "Ember2819/cu-linux" CACHE STRING "GitHub repository Skyhand updates from")
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -41,6 +44,8 @@ target_include_directories(skyhand_core PUBLIC src)
 target_link_libraries(skyhand_core PUBLIC
   Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 skyhand_protocols)
 target_compile_options(skyhand_core PUBLIC -Wall -Wextra)
+target_compile_definitions(skyhand_core PUBLIC SKYHAND_VERSION="${PROJECT_VERSION}"
+                                               SKYHAND_UPDATE_REPO="${SKYHAND_UPDATE_REPO}")
 
 add_executable(skyhand src/main.cpp src/resources.qrc)
 target_link_libraries(skyhand PRIVATE skyhand_core LayerShellQt::Interface)
@@ -59,3 +64,6 @@ install(TARGETS skyhand RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES share/skyhand.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES share/skyhand.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 install(FILES LICENSE NOTICE.md share/fonts/OFL.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/skyhand)
+# The agent-workspace bar widget, which Skyhand copies into the user's Omarchy
+# plugins on its first run.
+install(DIRECTORY shell/skyhand.agents DESTINATION ${CMAKE_INSTALL_DATADIR}/skyhand/shell)

@@ -340,6 +340,29 @@ Window {
                     icon: Sky.iconText
                     label: backend.drawerOpen ? qsTr("Close the prompt") : qsTr("Type a prompt")
                     onClicked: backend.toggleDrawer()
+
+                    // While the agent works out of sight, soft ripples spread
+                    // from the button that opens its drawer.
+                    Repeater {
+                        model: 2
+                        delegate: SkyShape {
+                            id: working
+                            required property int index
+                            anchors.fill: parent
+                            z: -1
+                            shape: "cookie6"
+                            color: Sky.primary
+                            visible: agent.running && !backend.drawerOpen
+                            opacity: 0
+                            ParallelAnimation {
+                                running: working.visible
+                                loops: Animation.Infinite
+                                NumberAnimation { target: working; property: "scale"; from: 1; to: 1.45; duration: 1800; easing.type: Easing.OutCubic }
+                                NumberAnimation { target: working; property: "opacity"; from: 0.3; to: 0; duration: 1800; easing.type: Easing.OutCubic }
+                                NumberAnimation { target: working; property: "rotation"; from: working.index * 30; to: working.index * 30 + 60; duration: 1800 }
+                            }
+                        }
+                    }
                 }
 
                 // A workspace for an agent, opened beside the user's own
@@ -382,6 +405,20 @@ Window {
                         iconSize: 20
                         label: backend.settingsOpen ? qsTr("Close settings") : qsTr("Settings")
                         onClicked: backend.toggleSettings()
+                    }
+
+                    // An update is out.
+                    Rectangle {
+                        objectName: "updateDot"
+                        visible: updater.state === "available"
+                        x: settingsButton.x + settingsButton.width - 12
+                        y: settingsButton.y + 2
+                        width: 12
+                        height: 12
+                        radius: 6
+                        color: Sky.primary
+                        border.color: Sky.cloudTop
+                        border.width: 2
                     }
                 }
 

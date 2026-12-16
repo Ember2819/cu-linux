@@ -10,6 +10,31 @@ cursor of its own shows where it's pointing.
 
 ![Skyhand's pill with the prompt drawer open](docs/screenshot.png)
 
+## Install
+
+Skyhand is an Arch package, so on Omarchy it installs like any other app and
+pacman brings what it needs (`grim`, `wtype`, `sway`, `layer-shell-qt`):
+
+```
+curl -fsSL https://raw.githubusercontent.com/Ember2819/cu-linux/master/install.sh | bash
+```
+
+or download `skyhand-<version>-x86_64.pkg.tar.zst` from the
+[latest release](https://github.com/Ember2819/cu-linux/releases/latest) and run
+`sudo pacman -U skyhand-*.pkg.tar.zst`. Then open Skyhand from the app
+launcher. The first time, the settings come out: pick Codex or OpenCode (install
+one with `sudo pacman -S openai-codex` or `sudo pacman -S opencode`, and sign
+in to it once in a terminal), and add a keyboard shortcut on the App page.
+
+### Updates
+
+Skyhand checks the releases here once a day (turn that off on the App page in
+settings). When there's a new one, a dot shows on the settings button, and
+**Update and restart** downloads the package, checks it against GitHub's
+checksum, installs it with `pkexec pacman -U` (polkit asks for your password;
+without a polkit agent, a terminal opens to run `sudo` instead) and restarts
+Skyhand. A copy built from source says there's an update but leaves it to you.
+
 - **Mic**: opens the prompt and starts the dictation app you picked with
   `omarchy default dictation` (Superwhisper, Voxtype or Hex), through
   `omarchy dictation toggle`. The words are typed into the prompt. Tap the mic
@@ -90,13 +115,31 @@ draws it there. `skyhand demo` sends it around the screen to look at.
 
 ## Settings
 
-Saved in `~/.config/skyhand/settings.json`:
+Two pages (Ctrl+Tab switches between them), saved in
+`~/.config/skyhand/settings.json`.
 
-- **Agent**: Codex or OpenCode.
+**Agent**
+
+- **Agent**: Codex or OpenCode, with a note if it isn't installed or Codex
+  isn't signed in.
 - **Model**: empty for the CLI's default (from `~/.codex/config.toml`, or
   OpenCode's config or the model it last used). OpenCode's are
   `provider/model`. A line underneath says whether it can see.
 - **Works in**: its own workspace, or your screen.
+
+**App**
+
+- **Shortcut**: shows the key that brings the pill back, or adds one to
+  `~/.config/hypr/bindings.lua` (`Super + H` and `Super + Shift + H`, or the
+  next free keys), after backing the file up.
+- **Start Skyhand when I log in**: an XDG autostart entry.
+- **Updates**: the version, a check, and the update button.
+
+The first time it runs, Skyhand also copies the bar widget into
+`~/.config/omarchy/plugins/` and turns it on. If you remove it, it stays gone.
+
+While the agent works with the drawer shut, ripples spread from the text
+button; when it finishes, a notification says what it found.
 
 ## Agent workspaces
 
@@ -137,7 +180,7 @@ o.bind("SUPER + SHIFT + H", "Skyhand prompt", { launch = "skyhand prompt" })
 ## Command line
 
 ```
-skyhand show | toggle | prompt | settings | hide | quit
+skyhand show | toggle | prompt | settings | hide | quit | --version
 skyhand ask <prompt>     # give the agent a prompt, as if typed
 skyhand stop             # stop the agent
 skyhand demo
@@ -169,7 +212,23 @@ bin/build                                # cmake into build/
 bin/test                                 # build, then run the tests offscreen
 cmake --install build --prefix ~/.local  # put skyhand on PATH and in the launcher
 bin/install-bar-widget                   # show agent workspaces on the Omarchy bar
+bin/package                              # the Arch package, into dist/
 ```
+
+## Releasing
+
+Bump the version in `CMakeLists.txt` (the package takes it from there), commit,
+and push a tag for it:
+
+```
+git tag v0.3.0 && git push origin v0.3.0
+```
+
+The release workflow builds the package in an Arch container, runs the tests,
+and publishes a GitHub release with the package attached, which is where
+installs and the updater get it. The updater reads releases from the
+repository named by `SKYHAND_UPDATE_REPO` in `CMakeLists.txt`; it needs the
+repository to be public.
 
 Needs Qt 6 (base, declarative, wayland), `layer-shell-qt`, `wayland`
 (`wayland-scanner`) and CMake. At run time: `grim` and `wtype`, `sway` for

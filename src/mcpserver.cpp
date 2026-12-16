@@ -54,7 +54,7 @@ QJsonObject handle(const QJsonObject &message, const Forward &forward) {
         return reply(id, QJsonObject{
                              {"protocolVersion", version},
                              {"capabilities", QJsonObject{{"tools", QJsonObject{}}}},
-                             {"serverInfo", QJsonObject{{"name", "skyhand"}, {"version", "0.1.0"}}},
+                             {"serverInfo", QJsonObject{{"name", "skyhand"}, {"version", SKYHAND_VERSION}}},
                              {"instructions", "Skyhand's tools see and use the computer's screen. Start with a "
                                               "screenshot; every other tool answers with a fresh one."},
                          });

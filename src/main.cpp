@@ -5,6 +5,7 @@
 #include <QGuiApplication>
 #include <QIcon>
 #include <QKeySequence>
+#include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
@@ -23,11 +24,13 @@
 #include "agentworkspaces.h"
 #include "backend.h"
 #include "instance.h"
+#include "integration.h"
 #include "mcpserver.h"
 #include "modelcatalog.h"
 #include "settings.h"
 #include "shapes.h"
 #include "translator.h"
+#include "updater.h"
 
 namespace {
 
@@ -170,7 +173,7 @@ int main(int argc, char *argv[]) {
         return 0;
     }
     if (command == "--version") {
-        std::puts("skyhand 0.1.0");
+        std::puts("skyhand " SKYHAND_VERSION);
         return 0;
     }
     if (!Backend::validCommand(words)) {
@@ -191,7 +194,7 @@ int main(int argc, char *argv[]) {
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("skyhand");
-    app.setApplicationVersion("0.1.0");
+    app.setApplicationVersion(SKYHAND_VERSION);
     app.setDesktopFileName("skyhand");
     app.setWindowIcon(QIcon::fromTheme("skyhand", QIcon(":/skyhand.svg")));
     // Hiding the window is not quitting: Skyhand waits for the keybinding.
@@ -222,6 +225,29 @@ int main(int argc, char *argv[]) {
     auto followAgent = [&] { backend.setAgentOnScreen(agent.running() && agent.workspace().isEmpty()); };
     QObject::connect(&agent, &AgentRunner::runningChanged, &backend, followAgent);
     QObject::connect(&agent, &AgentRunner::workspaceChanged, &backend, followAgent);
+    // Finishing while the drawer is shut, the agent says how it went in a
+    // notification, since nobody's looking at the pill.
+    QObject::connect(&agent, &AgentRunner::runningChanged, &backend, [&agent, &backend, look] {
+        if (look || agent.running() || backend.drawerOpen())
+            return;
+        const QString text = agent.problem().isEmpty() ? agent.answer() : agent.problem();
+        if (!text.isEmpty())
+            QProcess::startDetached("notify-send", {"--app-name=Skyhand", "--icon=skyhand", "Skyhand", text.left(400)});
+    });
+
+    Integration integration(look ? QString() : Integration::defaultConfigHome(),
+                            look ? QString() : Integration::defaultStateFile(), look ? QString() : "hyprctl");
+    Updater updater(&settings, SKYHAND_UPDATE_REPO, look ? QString() : "https://api.github.com");
+    // Updated, the new copy takes over: this one quits and a moment later
+    // the new one starts, once this one's socket is gone.
+    QObject::connect(&updater, &Updater::restartRequested, &app, [] {
+        QProcess::startDetached("sh", {"-c", "sleep 1; exec skyhand show"});
+        QCoreApplication::quit();
+    });
+    const bool firstRun = integration.firstRun();
+    if (!look)
+        integration.setUpBarWidget(SKYHAND_VERSION);
+
     // Closing an agent workspace ends what runs on it.
     QObject::connect(&workspaces, &AgentWorkspaces::closed, &agent, [&agent](const QString &name) {
         if (agent.running() && agent.workspace() == name)
@@ -238,6 +264,8 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("settings", &settings);
     engine.rootContext()->setContextProperty("models", &models);
     engine.rootContext()->setContextProperty("agent", &agent);
+    engine.rootContext()->setContextProperty("integration", &integration);
+    engine.rootContext()->setContextProperty("updater", &updater);
     engine.rootContext()->setContextProperty("lookMode", look);
     engine.load(QUrl("qrc:/Main.qml"));
     engine.load(QUrl("qrc:/CursorOverlay.qml"));
@@ -264,6 +292,10 @@ int main(int argc, char *argv[]) {
         backend.show();
     if (words[0] != "toggle")
         backend.handleCommand(command);
+    // The first time, the settings come out, to pick an agent and set up a
+    // shortcut.
+    if (firstRun && (words[0] == "show" || words[0] == "toggle"))
+        backend.openSettings();
 
     if (const QString shot = qEnvironmentVariable("OMARCHY_LOOK_SCREENSHOT"); !shot.isEmpty()) {
         const QStringList size = qEnvironmentVariable("OMARCHY_LOOK_SIZE").split('x');

@@ -15,6 +15,8 @@ class Settings : public QObject {
     // "agent-workspace": a desktop of its own on an agent workspace, so the
     // user keeps working. "screen": the user's own screen, pointer and all.
     Q_PROPERTY(QString workplace READ workplace WRITE setWorkplace NOTIFY changed)
+    // Whether Skyhand looks for a new release once a day.
+    Q_PROPERTY(bool checkUpdates READ checkUpdates WRITE setCheckUpdates NOTIFY changed)
 
 public:
     explicit Settings(const QString &file = defaultFile(), QObject *parent = nullptr);
@@ -27,6 +29,8 @@ public:
     void setModel(const QString &model);
     QString workplace() const { return m_workplace; }
     void setWorkplace(const QString &workplace);
+    bool checkUpdates() const { return m_checkUpdates; }
+    void setCheckUpdates(bool check);
 
 signals:
     void changed();
@@ -39,4 +43,5 @@ private:
     QString m_backend = "codex";
     QString m_model;
     QString m_workplace = "agent-workspace";
+    bool m_checkUpdates = true;
 };

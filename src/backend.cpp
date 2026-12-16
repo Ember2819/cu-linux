@@ -149,26 +149,42 @@ void Backend::setInputRegion(const QVariantList &rects) {
 void Backend::runDictation(const QString &action) {
     if (m_dictation.isEmpty())
         return;
+    // One at a time, in order: a stop that overtook the toggle it follows
+    // would leave the dictation app recording.
+    m_dictationQueue << action;
+    if (m_dictationQueue.size() == 1)
+        nextDictation();
+}
+
+void Backend::nextDictation() {
+    if (m_dictationQueue.isEmpty())
+        return;
+    const QString action = m_dictationQueue.first();
     // Asynchronous, so a slow backend never freezes the pill; it reports back
     // only when something went wrong.
     auto *process = new QProcess(this);
     process->setProgram(m_dictation.first());
     process->setArguments(m_dictation.mid(1) << action);
-    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
+    auto done = [this, process] {
+        process->deleteLater();
+        m_dictationQueue.removeFirst();
+        nextDictation();
+    };
+    connect(process, &QProcess::errorOccurred, this, [this, process, done](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
             setListening(false);
             setProblem(process->program() + ": " + process->errorString());
-            process->deleteLater();
+            done();
         }
     });
-    connect(process, &QProcess::finished, this, [this, process, action](int code, QProcess::ExitStatus status) {
+    connect(process, &QProcess::finished, this, [this, process, action, done](int code, QProcess::ExitStatus status) {
         if (code != 0 || status != QProcess::NormalExit) {
             const QStringList lines = QString::fromUtf8(process->readAllStandardError()).trimmed().split('\n');
             if (action == "toggle")
                 setListening(false);
             setProblem(lines.last().isEmpty() ? QString("exit %1").arg(code) : lines.last());
         }
-        process->deleteLater();
+        done();
     });
     process->start();
 }

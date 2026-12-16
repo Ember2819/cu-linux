@@ -1,0 +1,41 @@
+# Skyhand's Arch package, built from this checkout: `bin/package` runs it, and
+# so does the release workflow, which attaches the package to each GitHub
+# release for the in-app updater to find.
+
+pkgname=skyhand
+# The version lives in CMakeLists.txt, so there's one place to bump it.
+pkgver=$(sed -n 's/^project(skyhand VERSION \([0-9.]*\).*/\1/p' "$startdir/../../CMakeLists.txt")
+pkgrel=1
+pkgdesc="A floating pill for computer use on Hyprland: ask, and an agent does it"
+arch=(x86_64 aarch64)
+url="https://github.com/Ember2819/cu-linux"
+license=(MIT)
+depends=(
+  qt6-base qt6-declarative qt6-wayland layer-shell-qt wayland
+  hyprland   # the compositor it floats over and talks to
+  grim       # the agent's screenshots
+  wtype      # the agent's typing
+  sway       # agent desktops: a nested sway on an agent workspace
+  libnotify  # telling you when the agent finishes
+)
+makedepends=(cmake)
+options=(!debug)
+optdepends=(
+  'openai-codex: run the agent with Codex'
+  'opencode: run the agent with OpenCode'
+  'polkit: install updates from inside Skyhand'
+  'xdg-terminal-exec: install updates in a terminal when there is no polkit agent'
+)
+
+build() {
+  cmake -S "$startdir/../.." -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+  cmake --build build
+}
+
+check() {
+  QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+}
