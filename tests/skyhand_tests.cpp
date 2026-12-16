@@ -1391,8 +1391,13 @@ private slots:
 
         // The look page switches to dark, and to another palette, at once.
         // Each page springs to its own height, so clicks wait for it to settle.
+        // A spring passes through its target on the way, so the height alone
+        // can look settled mid-bounce: wait until it has held still too.
         auto settled = [&] {
-            return std::abs(settingsDrawer->height() - settingsDrawer->property("openHeight").toReal()) < 0.5;
+            const qreal before = settingsDrawer->height();
+            QTest::qWait(120);
+            return std::abs(settingsDrawer->height() - before) < 0.05
+                   && std::abs(settingsDrawer->height() - settingsDrawer->property("openHeight").toReal()) < 0.5;
         };
         click("chip-look");
         QTRY_VERIFY(item(window->contentItem(), "appearanceChips")->isVisible());
