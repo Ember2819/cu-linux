@@ -2,8 +2,8 @@ import QtQuick
 import Skyhand
 
 // An icon button shaped from the expressive set. It answers only inside its
-// shape, squashes when pressed and springs back, and morphs to `activeShape`
-// when `active`.
+// shape, takes a flat tint when hovered, shrinks under the finger and springs
+// back, and morphs to `activeShape` when `active`.
 Item {
     id: root
 
@@ -23,7 +23,7 @@ Item {
 
     implicitWidth: 56
     implicitHeight: 56
-    opacity: enabled ? 1 : 0.45
+    opacity: enabled ? 1 : Sky.disabledOpacity
     containmentMask: body
 
     Accessible.role: Accessible.Button
@@ -32,7 +32,7 @@ Item {
 
     // 0 at rest, 1 when active; springs past 1 a little for the expressive bounce.
     property real morph: active ? 1 : 0
-    Behavior on morph { SpringAnimation { spring: 4; damping: 0.32; epsilon: 0.002 } }
+    Behavior on morph { DitherSpring { kind: "springy" } }
 
     SkyShape {
         id: body
@@ -41,9 +41,9 @@ Item {
         morphTo: root.activeShape
         progress: Math.min(1, Math.max(0, root.morph))
         color: root.active ? root.activeFill : hover.hovered ? root.fillHover : root.fill
-        scale: tap.pressed ? 0.84 : hover.hovered ? 1.06 : 1
-        Behavior on color { ColorAnimation { duration: 180 } }
-        Behavior on scale { SpringAnimation { spring: 6; damping: 0.26; epsilon: 0.002 } }
+        scale: tap.pressed ? Dither.pressScale.iconButton : 1
+        Behavior on color { ColorAnimation { duration: 160 } }
+        Behavior on scale { DitherSpring { kind: "press" } }
     }
 
     Glyph {
@@ -52,7 +52,7 @@ Item {
         size: root.iconSize
         color: root.active ? root.activeInk : root.ink
         scale: body.scale
-        Behavior on color { ColorAnimation { duration: 180 } }
+        Behavior on color { ColorAnimation { duration: 160 } }
     }
 
     HoverHandler {

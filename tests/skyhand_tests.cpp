@@ -21,6 +21,7 @@
 #include "backend.h"
 #include "computer.h"
 #include "desktops.h"
+#include "dither.h"
 #include "instance.h"
 #include "integration.h"
 #include "mcpserver.h"
@@ -638,13 +639,140 @@ private slots:
             QCOMPARE(settings.model(), QString());
             settings.setModel("opencode-go/kimi-k2.6");
             settings.setWorkplace("screen");
-            settings.setBackend("claude");
+            settings.setBackend("gemini");
             settings.setWorkplace("moon");
         }
         Settings again(file);
         QCOMPARE(again.backend(), QString("opencode"));
         QCOMPARE(again.model(), QString("opencode-go/kimi-k2.6"));
         QCOMPARE(again.workplace(), QString("screen"));
+        again.setBackend("claude");
+        QCOMPARE(again.backend(), QString("claude"));
+        QCOMPARE(again.model(), QString());
+        Settings claude(file);
+        QCOMPARE(claude.backend(), QString("claude"));
+    }
+
+    void settingsKeepTheLook() {
+        QTemporaryDir dir;
+        const QString file = dir.filePath("skyhand/settings.json");
+        {
+            Settings settings(file);
+            QCOMPARE(settings.appearance(), QString("system"));
+            QCOMPARE(settings.palette(), QString("slate"));
+            settings.setAppearance("dark");
+            settings.setPalette("harbor");
+            settings.setAppearance("sepia");
+            settings.setPalette("neon");
+        }
+        Settings again(file);
+        QCOMPARE(again.appearance(), QString("dark"));
+        QCOMPARE(again.palette(), QString("harbor"));
+    }
+
+    void ditherBayerMatchesDither() {
+        // Dither's web/src/core/bayer.js MATRIX, row by row.
+        const int matrix[8][8] = {{0, 32, 8, 40, 2, 34, 10, 42},  {48, 16, 56, 24, 50, 18, 58, 26},
+                                  {12, 44, 4, 36, 14, 46, 6, 38}, {60, 28, 52, 20, 62, 30, 54, 22},
+                                  {3, 35, 11, 43, 1, 33, 9, 41},  {51, 19, 59, 27, 49, 17, 57, 25},
+                                  {15, 47, 7, 39, 13, 45, 5, 37}, {63, 31, 55, 23, 61, 29, 53, 21}};
+        for (int y = 0; y < 8; ++y)
+            for (int x = 0; x < 8; ++x)
+                QCOMPARE(Dither::bayer(x, y), matrix[y][x]);
+        // The mask carries each cell's threshold as alpha, cells whole pixels.
+        const QImage tile = DitherMask::tile(2);
+        QCOMPARE(tile.size(), QSize(16, 16));
+        QCOMPARE(qAlpha(tile.pixel(0, 0)), qAlpha(tile.pixel(1, 1)));
+        QVERIFY(qAlpha(tile.pixel(0, 0)) < qAlpha(tile.pixel(2, 0)));
+        QCOMPARE(qAlpha(tile.pixel(14, 14)), int(std::lround((21 + 0.5) / 64 * 255)));
+    }
+
+    void ditherDerivesItsModes() {
+        Dither dither(nullptr, QFINDTESTDATA("../share/dither/dither.tokens.json"), QString());
+        QCOMPARE(dither.palettes(), QStringList({"slate", "graphite", "moss", "dune", "plum", "harbor"}));
+        QJsonObject slate;
+        {
+            QFile file(QFINDTESTDATA("../share/dither/dither.tokens.json"));
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            slate = QJsonDocument::fromJson(file.readAll()).object()["color"].toObject()["palettes"].toObject()["slate"].toObject();
+        }
+        // As Dither's own build derives them, in its web/src/tokens.css.
+        const auto black = Dither::modeColors(slate, "black");
+        QCOMPARE(black.value("bg"), QColor("#000000"));
+        QCOMPARE(black.value("surface"), QColor("#0B0E12"));
+        QCOMPARE(black.value("onAccent"), QColor("#000000"));
+        const auto soft = Dither::modeColors(slate, "soft");
+        QCOMPARE(soft.value("bg"), QColor("#E6EAEF"));
+        QCOMPARE(soft.value("surface"), QColor("#F1F3F6"));
+        QCOMPARE(soft.value("hairlineStrong"), QColor("#A1ABB8"));
+        QCOMPARE(soft.value("textTertiary"), QColor("#5C6778"));
+        QCOMPARE(soft.value("accentWash"), QColor("#CDD6E0"));
+        QCOMPARE(Dither::modeColors(slate, "dark").value("text"), QColor("#E6EAF0"));
+
+        // Compose's stiffness and damping ratio, in SpringAnimation's steps.
+        const QVariantMap snappy = dither.springs().value("snappy").toMap();
+        QCOMPARE(snappy.value("spring").toDouble(), 0.016 * 520);
+        QVERIFY(std::abs(snappy.value("damping").toDouble() - 0.016 * 2 * 0.82 * std::sqrt(520.0)) < 1e-9);
+        for (const QVariant &spring : dither.springs())
+            QVERIFY(spring.toMap().value("damping").toDouble() <= 1);
+
+        const QFont overline = dither.font("overline");
+        QCOMPARE(overline.family(), QString("Geist Mono"));
+        QCOMPARE(overline.pixelSize(), 11);
+        QCOMPARE(overline.capitalization(), QFont::AllUppercase);
+        QCOMPARE(dither.font("title").weight(), QFont::Weight(600));
+    }
+
+    void ditherFollowsTheSettingsAndTheTheme() {
+        QTemporaryDir dir;
+        const QString current = dir.filePath("omarchy/current");
+        QVERIFY(QDir().mkpath(current + "/theme"));
+        auto writeTheme = [&](const QByteArray &colors) {
+            QFile file(current + "/theme/colors.toml");
+            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            file.write(colors);
+        };
+        writeTheme("accent = \"#82FB9C\"\nbackground = \"#0B0C16\"\n");
+        Settings settings(dir.filePath("settings.json"));
+        Dither dither(&settings, QFINDTESTDATA("../share/dither/dither.tokens.json"), current);
+        // A dark background makes a dark theme, as Omarchy decides it.
+        QCOMPARE(dither.mode(), QString("dark"));
+        QVERIFY(dither.dark());
+        QCOMPARE(dither.color("bg"), QColor("#0B0E12"));
+
+        QSignalSpy changed(&dither, &Dither::changed);
+        settings.setAppearance("light");
+        QCOMPARE(dither.mode(), QString("light"));
+        QCOMPARE(changed.count(), 1);
+        settings.setPalette("moss");
+        QCOMPARE(dither.palette(), QString("moss"));
+        QCOMPARE(dither.color("accent"), QColor("#3B5E48"));
+        QCOMPARE(dither.swatch("dune"), QColor("#7A5532"));
+        settings.setAppearance("black");
+        QCOMPARE(dither.color("bg"), QColor("#000000"));
+
+        // Following the system, a theme switch changes it live.
+        settings.setAppearance("system");
+        QVERIFY(dither.dark());
+        writeTheme("mode = \"light\"\nbackground = \"#0B0C16\"\n");
+        QTRY_VERIFY(!dither.dark());
+        QFile::remove(current + "/theme/colors.toml");
+        writeTheme("background = \"#FAFAFA\" # paper\n");
+        QTRY_COMPARE(dither.mode(), QString("light"));
+
+        bool known = true;
+        QVERIFY(!Dither::omarchyLight(dir.filePath("nowhere"), &known));
+        QVERIFY(!known);
+        QVERIFY(QDir().mkpath(dir.filePath("marked")));
+        QFile marked(dir.filePath("marked/colors.toml"));
+        QVERIFY(marked.open(QIODevice::WriteOnly));
+        marked.write("background = \"#101010\"\n");
+        marked.close();
+        QVERIFY(!Dither::omarchyLight(dir.filePath("marked")));
+        QFile lightMode(dir.filePath("marked/light.mode"));
+        QVERIFY(lightMode.open(QIODevice::WriteOnly));
+        lightMode.close();
+        QVERIFY(Dither::omarchyLight(dir.filePath("marked")));
     }
 
     void modelCatalogKnowsWhichModelsSee() {
@@ -679,6 +807,62 @@ private slots:
         // A variant after # is the same model.
         QCOMPARE(models.defaultModel("opencode"), QString("opencode-go/kimi-k2.6#high"));
         QCOMPARE(models.vision("opencode", ""), QString("yes"));
+    }
+
+    void modelCatalogKnowsClaudeModels() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("vision.json"), R"({"anthropic/claude-x-1":true,"anthropic/text-only":false,"openai/gpt-5.4":true})"));
+        QDir(dir.path()).mkpath(".claude");
+        qunsetenv("CLAUDE_CONFIG_DIR");
+        ModelCatalog models(dir.filePath("vision.json"), {}, dir.path());
+        // No settings.json: the CLI picks, and every Claude model sees.
+        QCOMPARE(models.defaultModel("claude"), QString());
+        QCOMPARE(models.vision("claude", ""), QString("yes"));
+        QVERIFY(write(dir.filePath(".claude/settings.json"), "{\"theme\":\"dark\",\"model\":\"opus[1m]\"}"));
+        QCOMPARE(models.defaultModel("claude"), QString("opus[1m]"));
+        QCOMPARE(models.resolvedModel("claude", ""), QString("opus[1m]"));
+        QCOMPARE(models.vision("claude", ""), QString("yes"));
+        // CLAUDE_CONFIG_DIR moves the settings.
+        QDir(dir.path()).mkpath("other");
+        QVERIFY(write(dir.filePath("other/settings.json"), "{\"model\":\"haiku\"}"));
+        qputenv("CLAUDE_CONFIG_DIR", dir.filePath("other").toUtf8());
+        QCOMPARE(models.defaultModel("claude"), QString("haiku"));
+        qunsetenv("CLAUDE_CONFIG_DIR");
+        for (const char *name : {"fable", "sonnet", "haiku", "default", "best", "sonnet[1m]", "claude-opus-4-1", "claude-x-1[1m]"})
+            QCOMPARE(models.vision("claude", name), QString("yes"));
+        // Anything else is looked up as anthropic/<model>.
+        QCOMPARE(models.vision("claude", "anthropic/text-only"), QString("no"));
+        QCOMPARE(models.vision("claude", "text-only"), QString("no"));
+        QCOMPARE(models.vision("claude", "gpt-5.4"), QString("unknown"));
+        QCOMPARE(models.vision("claude", "mystery"), QString("unknown"));
+    }
+
+    void claudeSignInIsFound() {
+        QTemporaryDir dir;
+        Integration integration(dir.filePath("config"), dir.filePath("state.json"), {}, dir.filePath("share"));
+        const QByteArray home = qgetenv("HOME");
+        qputenv("HOME", dir.path().toUtf8());
+        qunsetenv("ANTHROPIC_API_KEY");
+        qunsetenv("CLAUDE_CODE_OAUTH_TOKEN");
+        qunsetenv("CLAUDE_CONFIG_DIR");
+        QVERIFY(!integration.claudeSignedIn());
+        QVERIFY(write(dir.filePath(".claude.json"), "{\"numStartups\":3}"));
+        QVERIFY(!integration.claudeSignedIn());
+        QVERIFY(write(dir.filePath(".claude.json"), "{\"oauthAccount\":{\"emailAddress\":\"a@b.c\"}}"));
+        QVERIFY(integration.claudeSignedIn());
+        QVERIFY(QFile::remove(dir.filePath(".claude.json")));
+        QVERIFY(!integration.claudeSignedIn());
+        QDir(dir.path()).mkpath(".claude");
+        QVERIFY(write(dir.filePath(".claude/.credentials.json"), "{}"));
+        QVERIFY(integration.claudeSignedIn());
+        QVERIFY(QFile::remove(dir.filePath(".claude/.credentials.json")));
+        qputenv("CLAUDE_CODE_OAUTH_TOKEN", "t");
+        QVERIFY(integration.claudeSignedIn());
+        qunsetenv("CLAUDE_CODE_OAUTH_TOKEN");
+        qputenv("ANTHROPIC_API_KEY", "k");
+        QVERIFY(integration.claudeSignedIn());
+        qunsetenv("ANTHROPIC_API_KEY");
+        qputenv("HOME", home);
     }
 
     void mcpServerListsAndForwardsTools() {
@@ -815,6 +999,33 @@ private slots:
                  (QJsonArray{"/bin/skyhand", "mcp", "--run", "abc", "--socket", AgentRunner::controlSocket()}));
         QCOMPARE(config.value("permission").toObject().value("bash").toString(), QString("deny"));
 
+        const QStringList claude = AgentRunner::claudeArguments("", "{}");
+        QCOMPARE(claude.mid(0, 4), (QStringList{"-p", "--output-format", "stream-json", "--verbose"}));
+        QVERIFY(claude.contains("--strict-mcp-config"));
+        QCOMPARE(claude.mid(claude.indexOf("--allowedTools"), 4),
+                 (QStringList{"--allowedTools", "mcp__skyhand", "--permission-mode", "dontAsk"}));
+        QVERIFY(!claude.contains("--model"));
+        QVERIFY(!claude.contains("--resume"));
+        // --tools "" is its own argument, and an option follows each
+        // variadic one, so no value is swallowed.
+        QCOMPARE(claude.value(claude.indexOf("--tools") + 1), QString(""));
+        QVERIFY(claude.value(claude.indexOf("--tools") + 2).startsWith("--"));
+        QCOMPARE(claude.value(claude.indexOf("--mcp-config") + 1), QString("{}"));
+        QVERIFY(claude.value(claude.indexOf("--mcp-config") + 2).startsWith("--"));
+        QVERIFY(claude.value(claude.indexOf("--allowedTools") + 2).startsWith("--"));
+        QCOMPARE(AgentRunner::claudeArguments("sonnet", "{}").mid(claude.size()), (QStringList{"--model", "sonnet"}));
+        QCOMPARE(AgentRunner::claudeArguments("", "{}", "abc-123").mid(claude.size()), (QStringList{"--resume", "abc-123"}));
+        const QStringList both = AgentRunner::claudeArguments("opus", "{}", "abc-123");
+        QCOMPARE(both.mid(claude.size()), (QStringList{"--model", "opus", "--resume", "abc-123"}));
+        const QJsonObject mcp =
+            QJsonDocument::fromJson(AgentRunner::claudeMcpConfig("/bin/skyhand", "abc")).object().value("mcpServers").toObject();
+        QCOMPARE(mcp.keys(), QStringList{"skyhand"});
+        const QJsonObject server = mcp.value("skyhand").toObject();
+        QCOMPARE(server.value("type").toString(), QString("stdio"));
+        QCOMPARE(server.value("command").toString(), QString("/bin/skyhand"));
+        QCOMPARE(server.value("args").toArray(),
+                 (QJsonArray{"mcp", "--run", "abc", "--socket", AgentRunner::controlSocket()}));
+
         QVERIFY(AgentRunner::instructions("open firefox", true).endsWith("open firefox"));
         QVERIFY(AgentRunner::instructions("x", false).contains("user's own screen"));
         QVERIFY(AgentRunner::followUp("now add 5", true, false).endsWith("now add 5"));
@@ -837,6 +1048,25 @@ private slots:
         QCOMPARE(opencode(R"({"type":"error","error":{"name":"APIError","data":{"message":"no key"}}})").error,
                  QString("no key"));
         QCOMPARE(opencode("not json").answer, QString());
+        auto claude = [](const char *line) { return AgentRunner::parseEvent("claude", line); };
+        QCOMPARE(claude(R"({"type":"system","subtype":"init","session_id":"s-1","tools":[]})").session, QString("s-1"));
+        QCOMPARE(claude(R"({"type":"system","subtype":"hook_started","session_id":"s-1"})").session, QString());
+        QCOMPARE(claude(R"({"type":"assistant","message":{"content":[{"type":"text","text":" Opening "},{"type":"tool_use","name":"x"},{"type":"text","text":"it. "}]}})").answer,
+                 QString("Opening it."));
+        QCOMPARE(claude(R"({"type":"assistant","message":{"content":[{"type":"tool_use","name":"x"}]}})").answer, QString());
+        const AgentRunner::Event done =
+            claude(R"({"type":"result","subtype":"success","is_error":false,"result":" Done. ","session_id":"s-1"})");
+        QCOMPARE(done.answer, QString("Done."));
+        QCOMPARE(done.session, QString("s-1"));
+        QCOMPARE(done.error, QString());
+        QCOMPARE(claude(R"({"type":"result","subtype":"success","is_error":true,"result":"Credit balance too low"})").error,
+                 QString("Credit balance too low"));
+        QCOMPARE(claude(R"({"type":"result","subtype":"error_during_execution","is_error":true,"errors":["a","b"]})").error,
+                 QString("a\nb"));
+        const AgentRunner::Event turns = claude(R"({"type":"result","subtype":"error_max_turns","is_error":true})");
+        QCOMPARE(turns.error, QString("error_max_turns"));
+        QCOMPARE(turns.answer, QString());
+        QCOMPARE(claude("not json").answer, QString());
     }
 
     void desktopsMeasureScreens() {
@@ -1026,6 +1256,10 @@ private slots:
         AgentRunner agent(&settings, &models, &workspaces, &cursor, fakeHyprctl(dir.path()));
         Integration integration(dir.filePath("config"), dir.filePath("integration.json"), {}, dir.filePath("share"));
         Updater updater(&settings, "someone/skyhand", {}, true);
+        // Light, whatever the desktop's theme, until the test picks dark.
+        settings.setAppearance("light");
+        Dither dither(&settings, ":/dither/dither.tokens.json", QString());
+        Dither::share(&dither);
 
         QQmlApplicationEngine engine;
         QStringList warnings;
@@ -1154,6 +1388,26 @@ private slots:
         QVERIFY(item(window->contentItem(), "updateStatus")->property("text").toString().startsWith("Skyhand " SKYHAND_VERSION));
         click("autoUpdates");
         QVERIFY(!settings.checkUpdates());
+
+        // The look page switches to dark, and to another palette, at once.
+        // Each page springs to its own height, so clicks wait for it to settle.
+        auto settled = [&] {
+            return std::abs(settingsDrawer->height() - settingsDrawer->property("openHeight").toReal()) < 0.5;
+        };
+        click("chip-look");
+        QTRY_VERIFY(item(window->contentItem(), "appearanceChips")->isVisible());
+        QTRY_VERIFY(settled());
+        click("chip-dark");
+        QCOMPARE(settings.appearance(), QString("dark"));
+        QVERIFY(dither.dark());
+        QVERIFY(!item(window->contentItem(), "appearanceNote")->isVisible());
+        QTRY_VERIFY(settled());
+        click("palette-harbor");
+        QCOMPARE(settings.palette(), QString("harbor"));
+        QCOMPARE(item(window->contentItem(), "paletteName")->property("text").toString(), QString("Harbor, from Dither"));
+        QCOMPARE(item(window->contentItem(), "send")->property("fill").value<QColor>(), dither.color("accent"));
+        click("chip-system");
+        QVERIFY(item(window->contentItem(), "appearanceNote")->isVisible());
 
         // Escape closes the drawer, and hide slides the pill away and unmaps it.
         QTest::keyClick(window, Qt::Key_Escape);

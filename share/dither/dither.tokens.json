@@ -1,0 +1,136 @@
+{
+  "$description": "Dither design tokens. The single source of truth: scripts/build-tokens.mjs generates web/src/tokens.css and the Compose token files from this file. Edit here, then run `npm run tokens`.",
+  "color": {
+    "$description": "Every palette has the same 15 roles. Flat and quiet: depth comes from one-step surface changes and 1px hairlines, never from shadows or gradients.",
+    "roles": {
+      "bg": "Window background: the lowest surface.",
+      "surface": "One step up: sheets, dialogs, text fields at rest.",
+      "raised": "Cards, menus, the floating nav, tonal buttons.",
+      "high": "The highest surface: toasts, switch tracks, disabled fills.",
+      "hairline": "1px dividers and quiet borders.",
+      "hairlineStrong": "Borders that must be seen: outlined controls, cards on bg.",
+      "text": "Primary text and icons.",
+      "textSecondary": "Supporting text.",
+      "textTertiary": "Meta text, placeholders, disabled glyphs.",
+      "accent": "The single accent: a desaturated tone. One filled accent element per view.",
+      "onAccent": "Text and icons on accent.",
+      "accentWash": "Accent at a whisper, for selected rows, chips and counts.",
+      "danger": "Destructive actions and errors.",
+      "positive": "Success and completion."
+    },
+    "palettes": {
+      "slate": {
+        "dark":  { "bg": "#0B0E12", "surface": "#11151B", "raised": "#171C24", "high": "#1E242E", "hairline": "#232A35", "hairlineStrong": "#333D4B", "text": "#E6EAF0", "textSecondary": "#9AA4B2", "textTertiary": "#6B7585", "accent": "#A9C1D9", "onAccent": "#0B0E12", "accentWash": "#18222D", "danger": "#D99A92", "positive": "#9DC2B0" },
+        "light": { "bg": "#F1F3F6", "surface": "#F9FAFB", "raised": "#FFFFFF", "high": "#E6EAEF", "hairline": "#DAE0E7", "hairlineStrong": "#C2CBD6", "text": "#12171E", "textSecondary": "#495466", "textTertiary": "#6F7A8A", "accent": "#39546E", "onAccent": "#F6F8FA", "accentWash": "#E1E8F0", "danger": "#A2483D", "positive": "#3C6E57" }
+      },
+      "graphite": {
+        "dark":  { "bg": "#0E0E0F", "surface": "#141415", "raised": "#1A1A1C", "high": "#222224", "hairline": "#2A2A2D", "hairlineStrong": "#3B3B3F", "text": "#E8E8EA", "textSecondary": "#A1A1A6", "textTertiary": "#6F6F75", "accent": "#CACACF", "onAccent": "#0E0E0F", "accentWash": "#1E1E21", "danger": "#D99A92", "positive": "#9DC2B0" },
+        "light": { "bg": "#F2F2F3", "surface": "#FAFAFA", "raised": "#FFFFFF", "high": "#E7E7E9", "hairline": "#DCDCDF", "hairlineStrong": "#C6C6CB", "text": "#161618", "textSecondary": "#4B4B52", "textTertiary": "#76767D", "accent": "#3A3A40", "onAccent": "#F7F7F8", "accentWash": "#E6E6E9", "danger": "#A2483D", "positive": "#3C6E57" }
+      },
+      "moss": {
+        "dark":  { "bg": "#0B0F0D", "surface": "#111613", "raised": "#171E1A", "high": "#1E2621", "hairline": "#232C26", "hairlineStrong": "#344038", "text": "#E5ECE7", "textSecondary": "#9AA89F", "textTertiary": "#6B7A71", "accent": "#A9CDB4", "onAccent": "#0B0F0D", "accentWash": "#172219", "danger": "#D99A92", "positive": "#C4CF9E" },
+        "light": { "bg": "#F0F4F1", "surface": "#F8FAF8", "raised": "#FFFFFF", "high": "#E3EAE5", "hairline": "#D7E0DA", "hairlineStrong": "#BECBC2", "text": "#111814", "textSecondary": "#46554B", "textTertiary": "#6C7A71", "accent": "#3B5E48", "onAccent": "#F5F8F6", "accentWash": "#DFEAE2", "danger": "#A2483D", "positive": "#5A6B2E" }
+      },
+      "dune": {
+        "dark":  { "bg": "#100E0C", "surface": "#171411", "raised": "#1E1A16", "high": "#26211C", "hairline": "#2D2722", "hairlineStrong": "#3F372F", "text": "#EDE7E0", "textSecondary": "#ABA195", "textTertiary": "#7B7268", "accent": "#D9BC9A", "onAccent": "#100E0C", "accentWash": "#241D16", "danger": "#E0998C", "positive": "#A9C29D" },
+        "light": { "bg": "#F5F2EE", "surface": "#FBF9F6", "raised": "#FFFFFF", "high": "#ECE6DF", "hairline": "#E1D9D0", "hairlineStrong": "#CDC2B5", "text": "#1C1712", "textSecondary": "#574C40", "textTertiary": "#7F7366", "accent": "#7A5532", "onAccent": "#FAF7F3", "accentWash": "#EFE4D8", "danger": "#A2483D", "positive": "#4A6B3C" }
+      },
+      "plum": {
+        "dark":  { "bg": "#0E0C11", "surface": "#151219", "raised": "#1C1822", "high": "#241F2B", "hairline": "#2A2432", "hairlineStrong": "#3B3446", "text": "#EAE6F0", "textSecondary": "#A39CB0", "textTertiary": "#736C82", "accent": "#C3B4DB", "onAccent": "#0E0C11", "accentWash": "#201A2A", "danger": "#DE9A9F", "positive": "#9DC2B0" },
+        "light": { "bg": "#F3F1F6", "surface": "#FAF9FC", "raised": "#FFFFFF", "high": "#E8E4EE", "hairline": "#DDD8E5", "hairlineStrong": "#C7C0D3", "text": "#17131D", "textSecondary": "#4E4759", "textTertiary": "#766E83", "accent": "#5A4677", "onAccent": "#F8F6FA", "accentWash": "#E8E1F1", "danger": "#A2483D", "positive": "#3C6E57" }
+      },
+      "harbor": {
+        "dark":  { "bg": "#0A0F10", "surface": "#101617", "raised": "#161E20", "high": "#1C2629", "hairline": "#212C2F", "hairlineStrong": "#314246", "text": "#E3ECEE", "textSecondary": "#96A8AC", "textTertiary": "#67797D", "accent": "#9CCFD2", "onAccent": "#0A0F10", "accentWash": "#142225", "danger": "#D99A92", "positive": "#B4C99A" },
+        "light": { "bg": "#EEF4F4", "surface": "#F8FBFB", "raised": "#FFFFFF", "high": "#E0E9EA", "hairline": "#D3DFE0", "hairlineStrong": "#B9CACC", "text": "#0F181A", "textSecondary": "#435659", "textTertiary": "#697C7F", "accent": "#2E5F64", "onAccent": "#F4F9F9", "accentWash": "#DAE9EA", "danger": "#A2483D", "positive": "#4A6B3C" }
+      }
+    },
+    "scrim": { "color": "#05070A", "alpha": 0.66 }
+  },
+  "state": {
+    "$description": "Press and focus feedback: a flat tint of the content colour that arrives at once and lets go softly. No ripple.",
+    "pressed": 0.08,
+    "focused": 0.14,
+    "disabledContent": 0.34,
+    "releaseMs": 220
+  },
+  "radius": {
+    "$description": "Generous, expressive corners: small things are soft, big surfaces are very round. dp / CSS px.",
+    "xs": 8, "s": 12, "m": 16, "l": 22, "xl": 28, "dock": 32, "full": 9999
+  },
+  "space": {
+    "$description": "A 2-step grid. Screen gutters are 20; floating things keep 16 from the edge.",
+    "1": 2, "2": 4, "3": 8, "4": 12, "5": 16, "6": 20, "7": 24, "8": 32, "9": 48
+  },
+  "size": {
+    "minTouch": 48,
+    "iconButton": { "s": 36, "m": 44, "l": 60 },
+    "button": 48,
+    "buttonCompact": 36,
+    "chip": 38,
+    "field": 48,
+    "nav": 64,
+    "dockMaxWidth": 520
+  },
+  "type": {
+    "$description": "Geist for words, Geist Mono for numbers, durations, counters and upper-case labels. size/line in sp or px, tracking in em.",
+    "families": {
+      "sans": "Geist",
+      "mono": "Geist Mono"
+    },
+    "styles": {
+      "display":    { "family": "sans", "size": 36, "line": 42, "weight": 700, "tracking": -0.04 },
+      "headline":   { "family": "sans", "size": 23, "line": 29, "weight": 650, "tracking": -0.025 },
+      "title":      { "family": "sans", "size": 18, "line": 24, "weight": 600, "tracking": -0.015 },
+      "body":       { "family": "sans", "size": 15, "line": 21, "weight": 400, "tracking": 0 },
+      "bodyStrong": { "family": "sans", "size": 15, "line": 20, "weight": 550, "tracking": -0.01 },
+      "small":      { "family": "sans", "size": 13, "line": 18, "weight": 400, "tracking": 0 },
+      "button":     { "family": "sans", "size": 14, "line": 18, "weight": 600, "tracking": 0.005 },
+      "overline":   { "family": "mono", "size": 11, "line": 14, "weight": 500, "tracking": 0.12, "uppercase": true },
+      "mono":       { "family": "mono", "size": 12, "line": 16, "weight": 400, "tracking": 0 },
+      "monoSmall":  { "family": "mono", "size": 10, "line": 13, "weight": 500, "tracking": 0.04 },
+      "monoLarge":  { "family": "mono", "size": 44, "line": 52, "weight": 400, "tracking": -0.04 }
+    }
+  },
+  "motion": {
+    "$description": "Springs, not durations. dampingRatio and stiffness as in Compose; the web build turns each into a CSS linear() easing plus a settle time.",
+    "springs": {
+      "snappy":  { "dampingRatio": 0.82, "stiffness": 520, "use": "Settles quickly with the faintest overshoot. Colour, position, most state changes." },
+      "gentle":  { "dampingRatio": 0.9,  "stiffness": 400, "use": "Slow, calm settles: calming a wave, large layout." },
+      "sheet":   { "dampingRatio": 0.86, "stiffness": 340, "use": "Sheets rising into place." },
+      "bouncy":  { "dampingRatio": 0.6,  "stiffness": 600, "use": "Small celebratory pops." },
+      "springy": { "dampingRatio": 0.55, "stiffness": 420, "use": "Expressive spatial spring: shapes that morph, things that pop." },
+      "press":   { "dampingRatio": 0.5,  "stiffness": 1100, "use": "Fast spring for press feedback." }
+    },
+    "durations": {
+      "exit": 160,
+      "fadeOut": 120,
+      "swap": 520,
+      "develop": 900,
+      "shimmer": 1500,
+      "loadingShape": 650
+    },
+    "pressScale": { "button": 0.96, "iconButton": 0.9, "chip": 0.94, "row": 0.98, "nav": 0.86 }
+  },
+  "dither": {
+    "$description": "The pixel layer. Everything is thresholded against one 8x8 Bayer matrix, drawn in whole cells aligned to device pixels.",
+    "matrixSize": 8,
+    "cell": {
+      "hairline": 1,
+      "fine": 1.5,
+      "coarse": 2.5,
+      "backdrop": 3
+    },
+    "rampCurve": 1.35,
+    "rampAlpha": { "min": 0.55, "max": 1 },
+    "edge": { "scroll": 22, "shelf": 24, "dock": 28, "modal": 14 },
+    "textureDensity": { "artwork": 0.16, "empty": 0.2, "veil": 0.72, "speckle": 0.5 },
+    "progressTail": 22,
+    "shimmer": { "cells": 128, "floor": 0.07, "peak": 0.42, "width": 0.22 }
+  },
+  "shape": {
+    "$description": "The expressive shape set, every one normalized to the unit square so they can be swapped, morphed and spun interchangeably.",
+    "loading": ["softBurst", "cookie9", "pentagon", "pill", "sunny", "cookie4", "circle"],
+    "marks": ["cookie9", "clover4", "sunny", "flower", "gem", "cookie4", "pentagon", "softBurst", "clover8"],
+    "pressMorph": { "button": 24, "iconButton": 28, "chip": 22, "selected": 30 }
+  }
+}

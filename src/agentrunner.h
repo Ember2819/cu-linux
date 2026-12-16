@@ -19,7 +19,7 @@ class ModelCatalog;
 class QLocalSocket;
 class Settings;
 
-// One agent run: the prompt goes to Codex or OpenCode, which gets Skyhand's
+// One agent run: the prompt goes to Codex, OpenCode or Claude, which gets Skyhand's
 // tools through `skyhand mcp` and works the screen with them until it's done.
 class AgentRunner : public QObject {
     Q_OBJECT
@@ -78,6 +78,9 @@ public:
     // The MCP servers in OpenCode's config, turned off for a run likewise.
     static QStringList opencodeMcpServers(const QByteArray &configJsonc);
     static QByteArray opencodeConfig(const QString &skyhand, const QString &token, const QStringList &otherServers = {});
+    static QStringList claudeArguments(const QString &model, const QByteArray &mcpConfig, const QString &session = {});
+    // Only Skyhand's server, passed with --strict-mcp-config.
+    static QByteArray claudeMcpConfig(const QString &skyhand, const QString &token);
     // Reads one line of the CLI's JSON output: a final answer, or an error.
     struct Event {
         QString answer;

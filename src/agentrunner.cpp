@@ -252,6 +252,34 @@ QByteArray AgentRunner::opencodeConfig(const QString &skyhand, const QString &to
     return QJsonDocument(config).toJson(QJsonDocument::Compact);
 }
 
+QStringList AgentRunner::claudeArguments(const QString &model, const QByteArray &mcpConfig, const QString &session) {
+    // --tools, --mcp-config and --allowedTools take any number of values, so
+    // each is followed by another option, never by a bare value that would
+    // be swallowed. The prompt comes on stdin.
+    QStringList arguments{"-p", "--output-format", "stream-json", "--verbose"};
+    // No built-in tools (Bash, Edit, WebFetch): everything happens on the screen.
+    arguments << "--tools" << "";
+    // Only Skyhand's server, not the user's others.
+    arguments << "--strict-mcp-config" << "--mcp-config" << QString::fromUtf8(mcpConfig);
+    // Run headless, Claude can't ask whether a tool may run, so anything not
+    // allowed here is denied. Skyhand's tools are the whole point of the run.
+    arguments << "--allowedTools" << "mcp__skyhand" << "--permission-mode" << "dontAsk";
+    if (!model.isEmpty())
+        arguments << "--model" << model;
+    if (!session.isEmpty())
+        arguments << "--resume" << session;
+    return arguments;
+}
+
+QByteArray AgentRunner::claudeMcpConfig(const QString &skyhand, const QString &token) {
+    const QJsonObject config{{"mcpServers",
+                              QJsonObject{{"skyhand", QJsonObject{{"type", "stdio"},
+                                                                  {"command", skyhand},
+                                                                  {"args", QJsonArray{"mcp", "--run", token, "--socket",
+                                                                                      controlSocket()}}}}}}};
+    return QJsonDocument(config).toJson(QJsonDocument::Compact);
+}
+
 AgentRunner::Event AgentRunner::parseEvent(const QString &backend, const QByteArray &line) {
     Event event;
     const QJsonObject object = QJsonDocument::fromJson(line).object();
@@ -266,6 +294,32 @@ AgentRunner::Event AgentRunner::parseEvent(const QString &backend, const QByteAr
             event.error = object.value("error").toObject().value("message").toString();
         else if (type == "error")
             event.error = object.value("message").toString();
+    } else if (backend == "claude") {
+        if (type == "system" && object.value("subtype").toString() == "init") {
+            event.session = object.value("session_id").toString();
+        } else if (type == "assistant") {
+            // Text between tool calls shows as the latest word.
+            QStringList texts;
+            for (const QJsonValue &block : object.value("message").toObject().value("content").toArray())
+                if (block.toObject().value("type").toString() == "text")
+                    texts << block.toObject().value("text").toString();
+            event.answer = texts.join("").trimmed();
+        } else if (type == "result") {
+            event.session = object.value("session_id").toString();
+            if (!object.value("is_error").toBool()) {
+                event.answer = object.value("result").toString().trimmed();
+            } else {
+                event.error = object.value("result").toString().trimmed();
+                if (event.error.isEmpty()) {
+                    QStringList errors;
+                    for (const QJsonValue &error : object.value("errors").toArray())
+                        errors << error.toString();
+                    event.error = errors.join("\n");
+                }
+                if (event.error.isEmpty())
+                    event.error = object.value("subtype").toString();
+            }
+        }
     } else {
         const QJsonObject part = object.value("part").toObject();
         event.session = object.value("sessionID").toString();
@@ -402,6 +456,9 @@ void AgentRunner::launch(const Screen &screen, const QString &prompt) {
         const QByteArray toml = config.open(QIODevice::ReadOnly) ? config.readAll() : QByteArray();
         program = "codex";
         arguments = codexArguments(model, skyhand, m_token, codexMcpServers(toml), m_session);
+    } else if (m_backend == "claude") {
+        program = "claude";
+        arguments = claudeArguments(model, claudeMcpConfig(skyhand, m_token), m_session);
     } else {
         program = "opencode";
         arguments = opencodeArguments(model, m_session);
@@ -470,7 +527,7 @@ void AgentRunner::launch(const Screen &screen, const QString &prompt) {
     });
     setStatus(screen.isAgentDesktop() ? tr("Working in %1").arg(screen.workspace) : tr("Thinking"));
     process->start(program, arguments);
-    if (m_backend == "codex") {
+    if (m_backend == "codex" || m_backend == "claude") {
         process->write(message.toUtf8());
         process->closeWriteChannel();
     }

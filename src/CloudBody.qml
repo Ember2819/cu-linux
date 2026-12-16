@@ -1,63 +1,49 @@
 import QtQuick
-import QtQuick.Effects
 import Skyhand
 
-// The puffy white-to-sky surface the pill and the drawer are made of: a
-// rounded body with cookie-shaped puffs bulging out of it, all glowing a soft
-// blue together instead of casting a hard shadow.
+// The cloud the pill and the drawers are made of: a rounded body with
+// cookie-shaped puffs bulging out of it. Flat, the Dither way: one surface
+// and a 1px hairline round the whole outline, puffs and all, instead of a
+// glow. The hairline is everything drawn a pixel larger in the line's colour,
+// under the body, so only the outer edge shows.
 Item {
     id: root
 
     property real radius: 28
     // Puffs bulging out of the body: { shape, x, y, size, rotation }, in the
-    // body's coordinates. Keep them near the top, where the body is white.
+    // body's coordinates.
     property var puffs: []
 
-    // Puffs bulge past the body, and a layer draws only inside its item, so
-    // the glowing layer is this much larger than the body on every side.
-    readonly property real bleed: 32
-
-    Item {
-        x: -root.bleed
-        y: -root.bleed
-        width: root.width + 2 * root.bleed
-        height: root.height + 2 * root.bleed
-
-        layer.enabled: true
-        layer.effect: MultiEffect {
-            autoPaddingEnabled: true
-            shadowEnabled: true
-            shadowColor: Sky.glow
-            shadowOpacity: 0.55
-            shadowBlur: 1.0
-            blurMax: 40
-            shadowVerticalOffset: 8
-        }
+    component Silhouette: Item {
+        id: silhouette
+        property color fill
+        property real grow: 0
 
         Rectangle {
-            x: root.bleed
-            y: root.bleed
-            width: root.width
-            height: root.height
-            radius: Math.min(root.radius, width / 2, height / 2)
-            gradient: Gradient {
-                GradientStop { position: 0; color: Sky.cloudTop }
-                GradientStop { position: 1; color: Sky.cloudBottom }
-            }
+            x: -silhouette.grow
+            y: -silhouette.grow
+            width: root.width + 2 * silhouette.grow
+            height: root.height + 2 * silhouette.grow
+            radius: Math.min(root.radius, root.width / 2, root.height / 2) + silhouette.grow
+            color: silhouette.fill
+            Behavior on color { ColorAnimation { duration: 160 } }
         }
 
         Repeater {
             model: root.puffs
             delegate: SkyShape {
                 required property var modelData
-                x: root.bleed + modelData.x
-                y: root.bleed + modelData.y
-                width: modelData.size
-                height: modelData.size
+                x: modelData.x - silhouette.grow
+                y: modelData.y - silhouette.grow
+                width: modelData.size + 2 * silhouette.grow
+                height: modelData.size + 2 * silhouette.grow
                 rotation: modelData.rotation || 0
                 shape: modelData.shape
-                color: Sky.cloudTop
+                color: silhouette.fill
             }
         }
     }
+
+    Silhouette { fill: Sky.edge; grow: 1 }
+    Silhouette { fill: Sky.body }
 }

@@ -124,6 +124,20 @@ bool Integration::codexSignedIn() const {
     return QFileInfo::exists(codexHome + "/auth.json");
 }
 
+bool Integration::claudeSignedIn() const {
+    if (!qEnvironmentVariable("ANTHROPIC_API_KEY").isEmpty() || !qEnvironmentVariable("CLAUDE_CODE_OAUTH_TOKEN").isEmpty())
+        return true;
+    QString claudeHome = qEnvironmentVariable("CLAUDE_CONFIG_DIR");
+    if (claudeHome.isEmpty())
+        claudeHome = QDir::homePath() + "/.claude";
+    if (QFileInfo::exists(claudeHome + "/.credentials.json"))
+        return true;
+    // A login can also live in ~/.claude.json, as the account it's for.
+    QFile state(QDir::homePath() + "/.claude.json");
+    return state.open(QIODevice::ReadOnly) &&
+           QJsonDocument::fromJson(state.readAll()).object().value("oauthAccount").isObject();
+}
+
 void Integration::addShortcut() {
     if (m_hyprctl.isEmpty())
         return;

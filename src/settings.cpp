@@ -17,7 +17,7 @@ QString Settings::defaultFile() {
 }
 
 void Settings::setBackend(const QString &backend) {
-    if (backend == m_backend || (backend != "codex" && backend != "opencode"))
+    if (backend == m_backend || (backend != "codex" && backend != "opencode" && backend != "claude"))
         return;
     m_backend = backend;
     // Model names belong to one CLI; another's would only fail.
@@ -51,19 +51,43 @@ void Settings::setCheckUpdates(bool check) {
     emit changed();
 }
 
+// Dither's modes and palettes (see share/dither/dither.tokens.json).
+QStringList Settings::appearances() { return {"system", "light", "soft", "white", "dark", "black"}; }
+QStringList Settings::palettes() { return {"slate", "graphite", "moss", "dune", "plum", "harbor"}; }
+
+void Settings::setAppearance(const QString &appearance) {
+    if (appearance == m_appearance || !appearances().contains(appearance))
+        return;
+    m_appearance = appearance;
+    save();
+    emit changed();
+}
+
+void Settings::setPalette(const QString &palette) {
+    if (palette == m_palette || !palettes().contains(palette))
+        return;
+    m_palette = palette;
+    save();
+    emit changed();
+}
+
 void Settings::load() {
     QFile file(m_file);
     if (m_file.isEmpty() || !file.open(QIODevice::ReadOnly))
         return;
     const QJsonObject object = QJsonDocument::fromJson(file.readAll()).object();
     const QString backend = object.value("backend").toString();
-    if (backend == "codex" || backend == "opencode")
+    if (backend == "codex" || backend == "opencode" || backend == "claude")
         m_backend = backend;
     m_model = object.value("model").toString().trimmed();
     const QString workplace = object.value("workplace").toString();
     if (workplace == "agent-workspace" || workplace == "screen")
         m_workplace = workplace;
     m_checkUpdates = object.value("checkUpdates").toBool(true);
+    if (const QString appearance = object.value("appearance").toString(); appearances().contains(appearance))
+        m_appearance = appearance;
+    if (const QString palette = object.value("palette").toString(); palettes().contains(palette))
+        m_palette = palette;
 }
 
 void Settings::save() {
@@ -74,7 +98,12 @@ void Settings::save() {
     file.setDirectWriteFallback(false);
     if (!file.open(QIODevice::WriteOnly))
         return;
-    file.write(QJsonDocument(QJsonObject{{"backend", m_backend}, {"model", m_model}, {"workplace", m_workplace}, {"checkUpdates", m_checkUpdates}})
+    file.write(QJsonDocument(QJsonObject{{"backend", m_backend},
+                                         {"model", m_model},
+                                         {"workplace", m_workplace},
+                                         {"checkUpdates", m_checkUpdates},
+                                         {"appearance", m_appearance},
+                                         {"palette", m_palette}})
                    .toJson());
     file.commit();
 }

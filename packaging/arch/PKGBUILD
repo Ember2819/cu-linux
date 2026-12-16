@@ -23,6 +23,7 @@ options=(!debug)
 optdepends=(
   'openai-codex: run the agent with Codex'
   'opencode: run the agent with OpenCode'
+  'claude-code: run the agent with Claude'
   'polkit: install updates from inside Skyhand'
   'xdg-terminal-exec: install updates in a terminal when there is no polkit agent'
 )

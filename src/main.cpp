@@ -1,5 +1,5 @@
 // skyhand — a floating pill on the side of the screen for asking the computer
-// to do things, by voice or by typing. An agent (Codex or OpenCode) does them
+// to do things, by voice or by typing. An agent (Codex, OpenCode or Claude) does them
 // with Skyhand's tools, on a desktop of its own or on the user's screen.
 
 #include <QGuiApplication>
@@ -23,6 +23,7 @@
 #include "agentrunner.h"
 #include "agentworkspaces.h"
 #include "backend.h"
+#include "dither.h"
 #include "instance.h"
 #include "integration.h"
 #include "mcpserver.h"
@@ -216,6 +217,9 @@ int main(int argc, char *argv[]) {
     backend.attach(&cursor, &workspaces);
 
     Settings settings(look ? QString() : Settings::defaultFile());
+    // The look, light or dark, follows the settings and the desktop's theme.
+    Dither dither(&settings);
+    Dither::share(&dither);
     ModelCatalog models(ModelCatalog::defaultCacheFile(), look ? QString() : "https://models.dev/api.json");
     AgentRunner agent(&settings, &models, &workspaces, &cursor, look ? QString() : "hyprctl");
     QObject::connect(&backend, &Backend::promptSubmitted, &agent, &AgentRunner::start);
