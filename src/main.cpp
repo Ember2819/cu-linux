@@ -281,9 +281,27 @@ int main(int argc, char *argv[]) {
         makeOverlay(window, &backend);
         makeCursorOverlay(cursorWindow);
     }
+    // Only the pill and an open drawer take the pointer; clicks and scrolling
+    // anywhere else in the window go to whatever is underneath. The region is
+    // first worked out while the window loads, before this connection, so it
+    // is applied here too; and each time the window maps it gets a new
+    // surface, which starts out taking input everywhere, so it goes on again.
+    auto applyRegion = [window, &backend] {
+        if (backend.inputRegion().isEmpty())
+            return;
+        // Qt skips a mask equal to the last one, which a new surface never
+        // got; a different one first makes it go through.
+        window->setMask(QRegion(0, 0, 1, 1));
+        window->setMask(backend.inputRegion());
+    };
     QObject::connect(&backend, &Backend::inputRegionChanged, window, [window](const QRegion &region) {
         window->setMask(region);
     });
+    QObject::connect(window, &QWindow::visibleChanged, window, [applyRegion](bool visible) {
+        if (visible)
+            QTimer::singleShot(0, applyRegion);
+    });
+    applyRegion();
     QObject::connect(&backend, &Backend::quitRequested, &app, &QCoreApplication::quit);
     QObject::connect(&instance, &Instance::command, &backend, &Backend::handleCommand);
 

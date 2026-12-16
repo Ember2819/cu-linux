@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(skyhand VERSION 0.2.0 LANGUAGES C CXX)
+project(skyhand VERSION 0.2.1 LANGUAGES C CXX)
 
 # Where the in-app updater looks for releases, as owner/repository on GitHub.
 set(SKYHAND_UPDATE_REPO "Ember2819/cu-linux" CACHE STRING "GitHub repository Skyhand updates from")
