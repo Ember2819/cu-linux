@@ -638,13 +638,18 @@ private slots:
             QCOMPARE(settings.model(), QString());
             settings.setModel("opencode-go/kimi-k2.6");
             settings.setWorkplace("screen");
-            settings.setBackend("claude");
+            settings.setBackend("gemini");
             settings.setWorkplace("moon");
         }
         Settings again(file);
         QCOMPARE(again.backend(), QString("opencode"));
         QCOMPARE(again.model(), QString("opencode-go/kimi-k2.6"));
         QCOMPARE(again.workplace(), QString("screen"));
+        again.setBackend("claude");
+        QCOMPARE(again.backend(), QString("claude"));
+        QCOMPARE(again.model(), QString());
+        Settings claude(file);
+        QCOMPARE(claude.backend(), QString("claude"));
     }
 
     void modelCatalogKnowsWhichModelsSee() {
@@ -679,6 +684,62 @@ private slots:
         // A variant after # is the same model.
         QCOMPARE(models.defaultModel("opencode"), QString("opencode-go/kimi-k2.6#high"));
         QCOMPARE(models.vision("opencode", ""), QString("yes"));
+    }
+
+    void modelCatalogKnowsClaudeModels() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("vision.json"), R"({"anthropic/claude-x-1":true,"anthropic/text-only":false,"openai/gpt-5.4":true})"));
+        QDir(dir.path()).mkpath(".claude");
+        qunsetenv("CLAUDE_CONFIG_DIR");
+        ModelCatalog models(dir.filePath("vision.json"), {}, dir.path());
+        // No settings.json: the CLI picks, and every Claude model sees.
+        QCOMPARE(models.defaultModel("claude"), QString());
+        QCOMPARE(models.vision("claude", ""), QString("yes"));
+        QVERIFY(write(dir.filePath(".claude/settings.json"), "{\"theme\":\"dark\",\"model\":\"opus[1m]\"}"));
+        QCOMPARE(models.defaultModel("claude"), QString("opus[1m]"));
+        QCOMPARE(models.resolvedModel("claude", ""), QString("opus[1m]"));
+        QCOMPARE(models.vision("claude", ""), QString("yes"));
+        // CLAUDE_CONFIG_DIR moves the settings.
+        QDir(dir.path()).mkpath("other");
+        QVERIFY(write(dir.filePath("other/settings.json"), "{\"model\":\"haiku\"}"));
+        qputenv("CLAUDE_CONFIG_DIR", dir.filePath("other").toUtf8());
+        QCOMPARE(models.defaultModel("claude"), QString("haiku"));
+        qunsetenv("CLAUDE_CONFIG_DIR");
+        for (const char *name : {"fable", "sonnet", "haiku", "default", "best", "sonnet[1m]", "claude-opus-4-1", "claude-x-1[1m]"})
+            QCOMPARE(models.vision("claude", name), QString("yes"));
+        // Anything else is looked up as anthropic/<model>.
+        QCOMPARE(models.vision("claude", "anthropic/text-only"), QString("no"));
+        QCOMPARE(models.vision("claude", "text-only"), QString("no"));
+        QCOMPARE(models.vision("claude", "gpt-5.4"), QString("unknown"));
+        QCOMPARE(models.vision("claude", "mystery"), QString("unknown"));
+    }
+
+    void claudeSignInIsFound() {
+        QTemporaryDir dir;
+        Integration integration(dir.filePath("config"), dir.filePath("state.json"), {}, dir.filePath("share"));
+        const QByteArray home = qgetenv("HOME");
+        qputenv("HOME", dir.path().toUtf8());
+        qunsetenv("ANTHROPIC_API_KEY");
+        qunsetenv("CLAUDE_CODE_OAUTH_TOKEN");
+        qunsetenv("CLAUDE_CONFIG_DIR");
+        QVERIFY(!integration.claudeSignedIn());
+        QVERIFY(write(dir.filePath(".claude.json"), "{\"numStartups\":3}"));
+        QVERIFY(!integration.claudeSignedIn());
+        QVERIFY(write(dir.filePath(".claude.json"), "{\"oauthAccount\":{\"emailAddress\":\"a@b.c\"}}"));
+        QVERIFY(integration.claudeSignedIn());
+        QVERIFY(QFile::remove(dir.filePath(".claude.json")));
+        QVERIFY(!integration.claudeSignedIn());
+        QDir(dir.path()).mkpath(".claude");
+        QVERIFY(write(dir.filePath(".claude/.credentials.json"), "{}"));
+        QVERIFY(integration.claudeSignedIn());
+        QVERIFY(QFile::remove(dir.filePath(".claude/.credentials.json")));
+        qputenv("CLAUDE_CODE_OAUTH_TOKEN", "t");
+        QVERIFY(integration.claudeSignedIn());
+        qunsetenv("CLAUDE_CODE_OAUTH_TOKEN");
+        qputenv("ANTHROPIC_API_KEY", "k");
+        QVERIFY(integration.claudeSignedIn());
+        qunsetenv("ANTHROPIC_API_KEY");
+        qputenv("HOME", home);
     }
 
     void mcpServerListsAndForwardsTools() {
@@ -815,6 +876,33 @@ private slots:
                  (QJsonArray{"/bin/skyhand", "mcp", "--run", "abc", "--socket", AgentRunner::controlSocket()}));
         QCOMPARE(config.value("permission").toObject().value("bash").toString(), QString("deny"));
 
+        const QStringList claude = AgentRunner::claudeArguments("", "{}");
+        QCOMPARE(claude.mid(0, 4), (QStringList{"-p", "--output-format", "stream-json", "--verbose"}));
+        QVERIFY(claude.contains("--strict-mcp-config"));
+        QCOMPARE(claude.mid(claude.indexOf("--allowedTools"), 4),
+                 (QStringList{"--allowedTools", "mcp__skyhand", "--permission-mode", "dontAsk"}));
+        QVERIFY(!claude.contains("--model"));
+        QVERIFY(!claude.contains("--resume"));
+        // --tools "" is its own argument, and an option follows each
+        // variadic one, so no value is swallowed.
+        QCOMPARE(claude.value(claude.indexOf("--tools") + 1), QString(""));
+        QVERIFY(claude.value(claude.indexOf("--tools") + 2).startsWith("--"));
+        QCOMPARE(claude.value(claude.indexOf("--mcp-config") + 1), QString("{}"));
+        QVERIFY(claude.value(claude.indexOf("--mcp-config") + 2).startsWith("--"));
+        QVERIFY(claude.value(claude.indexOf("--allowedTools") + 2).startsWith("--"));
+        QCOMPARE(AgentRunner::claudeArguments("sonnet", "{}").mid(claude.size()), (QStringList{"--model", "sonnet"}));
+        QCOMPARE(AgentRunner::claudeArguments("", "{}", "abc-123").mid(claude.size()), (QStringList{"--resume", "abc-123"}));
+        const QStringList both = AgentRunner::claudeArguments("opus", "{}", "abc-123");
+        QCOMPARE(both.mid(claude.size()), (QStringList{"--model", "opus", "--resume", "abc-123"}));
+        const QJsonObject mcp =
+            QJsonDocument::fromJson(AgentRunner::claudeMcpConfig("/bin/skyhand", "abc")).object().value("mcpServers").toObject();
+        QCOMPARE(mcp.keys(), QStringList{"skyhand"});
+        const QJsonObject server = mcp.value("skyhand").toObject();
+        QCOMPARE(server.value("type").toString(), QString("stdio"));
+        QCOMPARE(server.value("command").toString(), QString("/bin/skyhand"));
+        QCOMPARE(server.value("args").toArray(),
+                 (QJsonArray{"mcp", "--run", "abc", "--socket", AgentRunner::controlSocket()}));
+
         QVERIFY(AgentRunner::instructions("open firefox", true).endsWith("open firefox"));
         QVERIFY(AgentRunner::instructions("x", false).contains("user's own screen"));
         QVERIFY(AgentRunner::followUp("now add 5", true, false).endsWith("now add 5"));
@@ -837,6 +925,25 @@ private slots:
         QCOMPARE(opencode(R"({"type":"error","error":{"name":"APIError","data":{"message":"no key"}}})").error,
                  QString("no key"));
         QCOMPARE(opencode("not json").answer, QString());
+        auto claude = [](const char *line) { return AgentRunner::parseEvent("claude", line); };
+        QCOMPARE(claude(R"({"type":"system","subtype":"init","session_id":"s-1","tools":[]})").session, QString("s-1"));
+        QCOMPARE(claude(R"({"type":"system","subtype":"hook_started","session_id":"s-1"})").session, QString());
+        QCOMPARE(claude(R"({"type":"assistant","message":{"content":[{"type":"text","text":" Opening "},{"type":"tool_use","name":"x"},{"type":"text","text":"it. "}]}})").answer,
+                 QString("Opening it."));
+        QCOMPARE(claude(R"({"type":"assistant","message":{"content":[{"type":"tool_use","name":"x"}]}})").answer, QString());
+        const AgentRunner::Event done =
+            claude(R"({"type":"result","subtype":"success","is_error":false,"result":" Done. ","session_id":"s-1"})");
+        QCOMPARE(done.answer, QString("Done."));
+        QCOMPARE(done.session, QString("s-1"));
+        QCOMPARE(done.error, QString());
+        QCOMPARE(claude(R"({"type":"result","subtype":"success","is_error":true,"result":"Credit balance too low"})").error,
+                 QString("Credit balance too low"));
+        QCOMPARE(claude(R"({"type":"result","subtype":"error_during_execution","is_error":true,"errors":["a","b"]})").error,
+                 QString("a\nb"));
+        const AgentRunner::Event turns = claude(R"({"type":"result","subtype":"error_max_turns","is_error":true})");
+        QCOMPARE(turns.error, QString("error_max_turns"));
+        QCOMPARE(turns.answer, QString());
+        QCOMPARE(claude("not json").answer, QString());
     }
 
     void desktopsMeasureScreens() {

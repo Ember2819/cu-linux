@@ -46,10 +46,12 @@ public:
     Q_INVOKABLE void addShortcut();
     // Looks again at the shortcut and the tools.
     Q_INVOKABLE void refresh();
-    // Whether a program is on PATH (codex, opencode).
+    // Whether a program is on PATH (codex, opencode, claude).
     Q_INVOKABLE bool installed(const QString &program) const;
     // Whether Codex has a login or an API key to work with.
     Q_INVOKABLE bool codexSignedIn() const;
+    // Whether Claude Code has a login or an API key to work with.
+    Q_INVOKABLE bool claudeSignedIn() const;
 
     // Puts the bar widget in place on the first run, and keeps its files up
     // to date when Skyhand is updated; never brings it back once removed.

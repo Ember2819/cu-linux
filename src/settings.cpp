@@ -17,7 +17,7 @@ QString Settings::defaultFile() {
 }
 
 void Settings::setBackend(const QString &backend) {
-    if (backend == m_backend || (backend != "codex" && backend != "opencode"))
+    if (backend == m_backend || (backend != "codex" && backend != "opencode" && backend != "claude"))
         return;
     m_backend = backend;
     // Model names belong to one CLI; another's would only fail.
@@ -57,7 +57,7 @@ void Settings::load() {
         return;
     const QJsonObject object = QJsonDocument::fromJson(file.readAll()).object();
     const QString backend = object.value("backend").toString();
-    if (backend == "codex" || backend == "opencode")
+    if (backend == "codex" || backend == "opencode" || backend == "claude")
         m_backend = backend;
     m_model = object.value("model").toString().trimmed();
     const QString workplace = object.value("workplace").toString();

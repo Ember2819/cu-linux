@@ -5,7 +5,7 @@
 Computer use for Linux. Skyhand is a floating pill on the right edge of the
 screen, above every window. Tell it what to do, by voice through your Omarchy
 dictation app or typed into a cloud that drops out of it, and an agent does it:
-Codex or OpenCode, driving the computer through Skyhand's tools while a fluffy
+Codex, OpenCode or Claude Code, driving the computer through Skyhand's tools while a fluffy
 cursor of its own shows where it's pointing.
 
 ![Skyhand's pill with the prompt drawer open](docs/screenshot.png)
@@ -18,7 +18,7 @@ about them.
 ### What you need
 
 - Omarchy (or another Arch setup running Hyprland) on an x86_64 machine.
-- Codex or OpenCode, signed in, with a model that can see images. Skyhand
+- Codex, OpenCode or Claude Code, signed in, with a model that can see images. Skyhand
   works from screenshots, so it refuses models that can't.
 
 ### 1. Install Skyhand
@@ -43,6 +43,7 @@ your own account. Pick one:
 ```
 sudo pacman -S openai-codex   # then run: codex login
 sudo pacman -S opencode       # then run: opencode auth login
+sudo pacman -S claude-code    # then run: claude, and log in
 ```
 
 Sign in once in a terminal. Skyhand uses the same sign-in.
@@ -52,7 +53,7 @@ Sign in once in a terminal. Skyhand uses the same sign-in.
 Open **Skyhand** from the app launcher. The pill shows on the right edge of the
 screen, and the first time, the settings open with it:
 
-- On the **Agent** page, pick Codex or OpenCode. Leave the model empty to use
+- On the **Agent** page, pick Codex, OpenCode or Claude. Leave the model empty to use
   the CLI's default, or name one. The line under it says whether that model can
   see.
 - On the **App** page, tap **Add a shortcut**. `Super + H` then shows and hides
@@ -125,6 +126,10 @@ agent is doing ("Clicking…"), then shows its answer.
   its shell, edit and web-fetch tools denied and your other MCP servers turned
   off. Skyhand's config goes in through `OPENCODE_CONFIG_CONTENT`; your own
   files aren't touched.
+- **Claude** runs as `claude -p --output-format stream-json`, with its built-in
+  tools turned off (`--tools ""`) and only Skyhand's MCP server loaded
+  (`--strict-mcp-config`). Skyhand's tools are pre-approved and everything else
+  is denied (`--permission-mode dontAsk`), since headless it can't ask.
 
 The agent gets seven tools, through `skyhand mcp`, an MCP server the CLI
 starts, which hands each call to the running Skyhand:
@@ -149,7 +154,7 @@ model in [models.dev](https://models.dev)'s catalog (cached for a day in
 that it can't find there. With no model picked it uses the CLI's own default.
 
 **Conversations.** Follow-up prompts carry on the same conversation (`codex
-exec resume`, `opencode run --session`), so "now add 13 to that" works. It
+exec resume`, `opencode run --session`, `claude --resume`), so "now add 13 to that" works. It
 starts afresh after half an hour idle, when you switch agent or model, or when
 you tap "start over" in the drawer.
 
@@ -187,10 +192,10 @@ Two pages (Ctrl+Tab switches between them), saved in
 
 **Agent**
 
-- **Agent**: Codex or OpenCode, with a note if it isn't installed or Codex
-  isn't signed in.
-- **Model**: empty for the CLI's default (from `~/.codex/config.toml`, or
-  OpenCode's config or the model it last used). OpenCode's are
+- **Agent**: Codex, OpenCode or Claude, with a note if it isn't installed or
+  Codex or Claude isn't signed in.
+- **Model**: empty for the CLI's default (from `~/.codex/config.toml`,
+  Claude's `settings.json`, or OpenCode's config or the model it last used). OpenCode's are
   `provider/model`. A line underneath says whether it can see.
 - **Works in**: its own workspace, or your screen.
 
@@ -299,4 +304,4 @@ repository to be public.
 
 Needs Qt 6 (base, declarative, wayland), `layer-shell-qt`, `wayland`
 (`wayland-scanner`) and CMake. At run time: `grim` and `wtype`, `sway` for
-agent desktops, and `codex` or `opencode`.
+agent desktops, and `codex`, `opencode` or `claude`.

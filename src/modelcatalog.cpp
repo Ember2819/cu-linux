@@ -130,6 +130,13 @@ QString ModelCatalog::defaultModel(const QString &backend) const {
         }
         return {};
     }
+    if (backend == "claude") {
+        // The top-level "model" of Claude Code's settings.json.
+        QString claudeHome = qEnvironmentVariable("CLAUDE_CONFIG_DIR");
+        if (claudeHome.isEmpty())
+            claudeHome = m_home + "/.claude";
+        return QJsonDocument::fromJson(readFile(claudeHome + "/settings.json")).object().value("model").toString();
+    }
     if (backend == "opencode") {
         for (const char *name : {"opencode.json", "opencode.jsonc", "config.json"}) {
             const QJsonObject config =
@@ -153,6 +160,17 @@ QString ModelCatalog::resolvedModel(const QString &backend, const QString &model
 
 QString ModelCatalog::vision(const QString &backend, const QString &model) const {
     QString key = resolvedModel(backend, model);
+    if (backend == "claude") {
+        // Every Claude model takes images: the CLI's own default, its
+        // aliases (opus, sonnet[1m]), and full ids all see.
+        static const QRegularExpression suffix(R"(\[[^\]]*\]$)");
+        static const QStringList aliases{"fable", "opus", "sonnet", "haiku", "default", "best"};
+        const QString name = key.remove(suffix);
+        if (name.isEmpty() || aliases.contains(name) || name.startsWith("claude-"))
+            return "yes";
+        // Anything else is another vendor's model, found as anthropic/<model>.
+        key = "anthropic/" + (name.startsWith("anthropic/") ? name.mid(10) : name);
+    }
     if (key.isEmpty())
         return "unknown";
     // Codex runs OpenAI's models; OpenCode's are provider/model already.

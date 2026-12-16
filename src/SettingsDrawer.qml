@@ -248,7 +248,8 @@ Item {
                 Heading { text: qsTr("Agent") }
                 Chips {
                     objectName: "backendChips"
-                    options: [{ value: "codex", label: "Codex" }, { value: "opencode", label: "OpenCode" }]
+                    options: [{ value: "codex", label: "Codex" }, { value: "opencode", label: "OpenCode" },
+                                { value: "claude", label: "Claude" }]
                     value: settings.backend
                     onPicked: value => settings.backend = value
                 }
@@ -256,15 +257,22 @@ Item {
                     objectName: "backendNote"
                     // Looked at again each time the settings open.
                     readonly property bool fresh: backend.settingsOpen
-                    readonly property string program: settings.backend === "codex" ? "codex" : "opencode"
+                    readonly property var programs: ({ codex: "codex", opencode: "opencode", claude: "claude" })
+                    readonly property var names: ({ codex: "Codex", opencode: "OpenCode", claude: "Claude" })
+                    readonly property var packages: ({ codex: "openai-codex", opencode: "opencode", claude: "claude-code" })
+                    readonly property string program: programs[settings.backend]
                     readonly property bool present: fresh && integration.installed(program)
-                    readonly property bool signedIn: settings.backend !== "codex" || (fresh && integration.codexSignedIn())
+                    readonly property bool signedIn: settings.backend === "opencode"
+                                                       || (fresh && (settings.backend === "codex" ? integration.codexSignedIn()
+                                                                                                  : integration.claudeSignedIn()))
                     visible: !present || !signedIn
                     color: Sky.problem
                     text: !present ? qsTr("%1 isn't installed. Install it with: sudo pacman -S %2")
-                                         .arg(settings.backend === "codex" ? "Codex" : "OpenCode")
-                                         .arg(settings.backend === "codex" ? "openai-codex" : "opencode")
-                                   : qsTr("Codex isn't signed in yet. Run \"codex login\" in a terminal once.")
+                                         .arg(names[settings.backend])
+                                         .arg(packages[settings.backend])
+                                   : settings.backend === "codex"
+                                         ? qsTr("Codex isn't signed in yet. Run \"codex login\" in a terminal once.")
+                                         : qsTr("Claude isn't signed in yet. Run \"claude\" in a terminal once and log in.")
                 }
 
                 Item { width: 1; height: 6 }
@@ -289,7 +297,8 @@ Item {
                         placeholderText: {
                             const fallback = models.defaultModel(settings.backend)
                             return fallback ? qsTr("Default: %1").arg(fallback)
-                                            : settings.backend === "codex" ? qsTr("Codex's default") : qsTr("provider/model")
+                                            : settings.backend === "codex" ? qsTr("Codex's default")
+                                            : settings.backend === "claude" ? qsTr("Claude's default") : qsTr("provider/model")
                         }
                         placeholderTextColor: Sky.inkFaint
                         color: Sky.ink

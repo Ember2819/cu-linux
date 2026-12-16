@@ -1,5 +1,5 @@
 // skyhand — a floating pill on the side of the screen for asking the computer
-// to do things, by voice or by typing. An agent (Codex or OpenCode) does them
+// to do things, by voice or by typing. An agent (Codex, OpenCode or Claude) does them
 // with Skyhand's tools, on a desktop of its own or on the user's screen.
 
 #include <QGuiApplication>
