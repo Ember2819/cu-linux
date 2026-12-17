@@ -82,6 +82,9 @@ signals:
     void drawerOpenChanged();
     void settingsOpenChanged();
     void keyboardChanged();
+    void pauseRequested();
+    void resumeRequested();
+    void guideRequested(const QString &prompt);
     void stopRequested();
     void listeningChanged();
     void problemChanged();

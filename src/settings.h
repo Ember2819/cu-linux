@@ -16,6 +16,8 @@ class Settings : public QObject {
     // "agent-workspace": a desktop of its own on an agent workspace, so the
     // user keeps working. "screen": the user's own screen, pointer and all.
     Q_PROPERTY(QString workplace READ workplace WRITE setWorkplace NOTIFY changed)
+    Q_PROPERTY(QString actionSpeed READ actionSpeed WRITE setActionSpeed NOTIFY changed)
+    Q_PROPERTY(QString instructions READ instructions WRITE setInstructions NOTIFY changed)
     // Whether Skyhand looks for a new release once a day.
     Q_PROPERTY(bool checkUpdates READ checkUpdates WRITE setCheckUpdates NOTIFY changed)
     // "system", which follows the Omarchy theme's light or dark, or one of
@@ -35,6 +37,10 @@ public:
     void setModel(const QString &model);
     QString workplace() const { return m_workplace; }
     void setWorkplace(const QString &workplace);
+    QString actionSpeed() const { return m_actionSpeed; }
+    void setActionSpeed(const QString &value);
+    QString instructions() const { return m_instructions; }
+    void setInstructions(const QString &value);
     bool checkUpdates() const { return m_checkUpdates; }
     void setCheckUpdates(bool check);
     QString appearance() const { return m_appearance; }
@@ -56,6 +62,8 @@ private:
     QString m_backend = "codex";
     QString m_model;
     QString m_workplace = "agent-workspace";
+    QString m_actionSpeed = "balanced";
+    QString m_instructions;
     bool m_checkUpdates = true;
     QString m_appearance = "system";
     QString m_palette = "slate";

@@ -67,6 +67,12 @@ Window {
         }
     }
 
+    Shortcut {
+        sequence: "Ctrl+D"
+        enabled: backend.drawerOpen
+        onActivated: backend.toggleDictation()
+    }
+
     // `omarchy agent look` grabs the window offscreen, where nothing is behind
     // it; a desktop-ish backdrop shows the pill as it looks on screen.
     Rectangle {
@@ -91,12 +97,16 @@ Window {
             objectName: "drawer"
 
             property real p: backend.drawerOpen ? 1 : 0
-            Behavior on p { DitherSpring { kind: "springy" } }
+            Behavior on p {
+                enabled: !(agent.running && agent.onScreen && !agent.paused)
+                DitherSpring { kind: "springy" }
+            }
 
             readonly property real openWidth: 320
-            readonly property real openHeight: 18 + (reply.visible ? reply.height + 12 : 0) + scroller.height + 10 + 44 + 16
+            readonly property real openHeight: scroller.y + scroller.height + 10 + 44 + 16
             readonly property real openX: pill.x - win.gap - openWidth
-            readonly property real openY: pill.restY + textButton.y - 6
+            readonly property real openY: Math.min(pill.restY + textButton.y - 6, win.height - openHeight - 24)
+            readonly property real tailY: fromY + textButton.height / 2 - openY - 12
             readonly property real fromX: pill.x + textButton.x
             readonly property real fromY: pill.restY + textButton.y
 
@@ -115,7 +125,7 @@ Window {
                     { shape: "cookie6", x: 22, y: -26, size: 60, rotation: 10 },
                     { shape: "cookie6", x: 70, y: -14, size: 42, rotation: 35 },
                     { shape: "cookie6", x: 4, y: -8, size: 34, rotation: 50 },
-                    { shape: "triangle", x: drawer.width - 10, y: 22, size: 24, rotation: 90 }
+                    { shape: "triangle", x: drawer.width - 10, y: drawer.tailY, size: 24, rotation: 90 }
                 ]
             }
 
@@ -126,38 +136,99 @@ Window {
                 clip: true
                 amount: Math.max(0, Math.min(1, (drawer.p - 0.55) / 0.45))
 
-                // What the agent said when it finished, or why it couldn't run.
-                Text {
-                    id: reply
-                    objectName: "reply"
-                    x: 20
-                    y: 18
+                // Show where input will go before sending. Tap a selected
+                // override again to return to automatic prompt routing.
+                Row {
+                    id: modes
+                    x: 18; y: 16
+                    spacing: 6
+                    readonly property string selection: {
+                        const refresh = [agent.running, agent.mode, agent.inConversation, settings.workplace]
+                        return agent.mode === "guide" ? "guide" : agent.targetFor(prompt.text)
+                    }
+                    Repeater {
+                        model: [{ key: "agent-workspace", title: qsTr("Workspace") },
+                                { key: "screen", title: qsTr("My screen") },
+                                { key: "guide", title: qsTr("Guide me") }]
+                        delegate: Rectangle {
+                            id: mode
+                            required property var modelData
+                            objectName: "mode-" + modelData.key
+                            readonly property bool selected: modes.selection === modelData.key
+                            width: 90
+                            height: 32
+                            radius: selected ? 10 : 16
+                            enabled: !agent.running
+                            color: selected ? Sky.primary : modeHover.hovered ? Sky.containerHover : Sky.containerLow
+                            border.color: selected ? Sky.primary : Sky.edge
+                            Behavior on radius { DitherSpring { kind: "snappy" } }
+                            Behavior on color { ColorAnimation { duration: 140 } }
+                            function pick() {
+                                agent.mode = agent.mode === modelData.key ? "" : modelData.key
+                                prompt.forceActiveFocus()
+                            }
+                            Accessible.role: Accessible.RadioButton
+                            Accessible.name: modelData.title
+                            Accessible.checked: selected
+                            Accessible.onPressAction: if (enabled) pick()
+                            Text {
+                                anchors.centerIn: parent
+                                width: parent.width - 8
+                                horizontalAlignment: Text.AlignHCenter
+                                font: Sky.smallFont
+                                fontSizeMode: Text.Fit
+                                minimumPixelSize: 10
+                                color: mode.selected ? Sky.primaryInk : Sky.inkSoft
+                                text: mode.modelData.title
+                            }
+                            HoverHandler { id: modeHover; cursorShape: Qt.PointingHandCursor }
+                            TapHandler { onTapped: mode.pick() }
+                        }
+                    }
+                }
+
+                ScrollView {
+                    id: response
+                    objectName: "response"
+                    x: 20; y: modes.y + modes.height + 14
                     width: drawer.openWidth - 40
-                    visible: text.length > 0
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 8
-                    elide: Text.ElideRight
-                    color: agent.problem ? Sky.problem : Sky.ink
-                    font: Sky.bodyFont
-                    lineHeight: 21
-                    lineHeightMode: Text.FixedHeight
-                    text: agent.problem || agent.answer
+                    visible: reply.text.length > 0
+                    height: visible ? Math.min(164, reply.implicitHeight) : 0
+                    clip: true
+                    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                    TextArea {
+                        id: reply
+                        objectName: "reply"
+                        text: agent.problem || agent.answer
+                        onTextChanged: cursorPosition = 0
+                        textFormat: TextEdit.PlainText
+                        readOnly: true
+                        selectByMouse: true
+                        wrapMode: TextEdit.Wrap
+                        padding: 0
+                        rightPadding: 8
+                        background: null
+                        selectionColor: Sky.selection
+                        selectedTextColor: Sky.ink
+                        color: agent.problem ? Sky.problem : Sky.ink
+                        font: Sky.bodyFont
+                    }
                 }
 
                 ScrollView {
                     id: scroller
                     x: 20
-                    y: reply.visible ? reply.y + reply.height + 12 : 18
+                    y: response.y + response.height + (response.visible ? 14 : 0)
                     width: drawer.openWidth - 40
-                    height: Math.min(200, Math.max(64, prompt.implicitHeight))
+                    height: Math.min(164, Math.max(64, prompt.implicitHeight))
 
                     TextArea {
                         id: prompt
                         objectName: "prompt"
                         property int lastLength: 0
 
-                        placeholderText: qsTr("What should I do?")
+                        placeholderText: agent.running ? qsTr("Change direction…")
+                            : agent.mode === "guide" ? qsTr("What should I point out?") : qsTr("What should I do?")
                         placeholderTextColor: Sky.inkFaint
                         color: Sky.ink
                         selectionColor: Sky.selection
@@ -177,7 +248,10 @@ Window {
                         Keys.onPressed: event => {
                             if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
                                     && !(event.modifiers & Qt.ShiftModifier)) {
-                                send.clicked()
+                                if (prompt.text.trim().length)
+                                    send.clicked()
+                                else if (agent.paused)
+                                    agent.resume()
                                 event.accepted = true
                             }
                         }
@@ -189,7 +263,7 @@ Window {
                     objectName: "status"
                     anchors.left: parent.left
                     anchors.leftMargin: 20
-                    anchors.right: send.left
+                    anchors.right: pause.visible ? pause.left : send.left
                     anchors.rightMargin: 12
                     anchors.verticalCenter: send.verticalCenter
                     wrapMode: Text.Wrap
@@ -202,23 +276,44 @@ Window {
                     text: backend.problem ? qsTr("Dictation didn't work: %1").arg(backend.problem)
                         : workspaces.problem ? qsTr("Hyprland said: %1").arg(workspaces.problem)
                         : backend.listening ? qsTr("Listening… tap the mic when you're done")
+                        : agent.paused ? qsTr("Paused · Enter to resume")
                         : agent.running && agent.workspace ? qsTr("%1… tap to watch on %2").arg(agent.status).arg(agent.workspace)
                         : agent.running ? qsTr("%1…").arg(agent.status)
+                        : agentCursor.label ? qsTr("Tap to clear highlight")
                         : agent.inConversation ? qsTr("Ask a follow-up, or tap here to start over")
+                        : agent.mode === "guide" ? qsTr("Points things out without clicking")
                         : qsTr("Enter sends, Shift+Enter for a new line")
 
                     // Running on an agent workspace, the status takes you
                     // there; between prompts, it starts a new conversation.
-                    readonly property bool tappable: (agent.running && agent.workspace !== "")
-                                                     || (!agent.running && agent.inConversation)
+                    readonly property bool tappable: (agent.running && !agent.paused && agent.workspace !== "")
+                                                     || (!agent.running && (agent.inConversation || agentCursor.label.length > 0))
                     TapHandler {
                         enabled: status.tappable
-                        onTapped: agent.running ? agent.focusWorkspace() : agent.startOver()
+                        onTapped: {
+                            if (agent.running) agent.focusWorkspace()
+                            else if (agentCursor.label) agentCursor.clearHighlight()
+                            else agent.startOver()
+                        }
                     }
                     HoverHandler {
                         enabled: status.tappable
                         cursorShape: Qt.PointingHandCursor
                     }
+                }
+
+                SkyButton {
+                    id: pause
+                    objectName: "pause"
+                    visible: agent.running
+                    anchors.right: send.left
+                    anchors.rightMargin: 6
+                    anchors.verticalCenter: send.verticalCenter
+                    width: 38; height: 38
+                    shape: "cookie6"
+                    icon: agent.paused ? Sky.iconPlay : Sky.iconPause
+                    label: agent.paused ? qsTr("Resume") : qsTr("Pause")
+                    onClicked: agent.paused ? agent.resume() : agent.pause()
                 }
 
                 SkyButton {
@@ -230,27 +325,29 @@ Window {
                     anchors.bottomMargin: 16
                     width: 44
                     height: 44
-                    // While the agent works, it's the stop button.
+                    // A draft steers the running task. Stop stays on the pill.
+                    readonly property bool stopping: agent.running && prompt.text.trim().length === 0
                     shape: "gem"
                     activeShape: "square"
-                    active: agent.running
-                    icon: agent.running ? Sky.iconStop : Sky.iconSend
+                    active: stopping
+                    icon: stopping ? Sky.iconStop : Sky.iconSend
                     iconSize: 22
                     fill: Sky.primary
                     fillHover: Sky.primaryHover
                     activeFill: Sky.primary
                     ink: Sky.primaryInk
-                    label: agent.running ? qsTr("Stop the agent") : qsTr("Send")
+                    label: stopping ? qsTr("Stop the agent") : qsTr("Send")
                     enabled: agent.running || prompt.text.trim().length > 0
                     onClicked: {
                         if (!enabled)
                             return
-                        if (agent.running) {
+                        if (stopping) {
                             agent.stop()
                             return
                         }
                         backend.submit(prompt.text)
-                        prompt.clear()
+                        if (!agent.problem)
+                            prompt.clear()
                     }
                 }
             }
@@ -385,10 +482,17 @@ Window {
                         shape: "gem"
                         fill: Sky.container
                         fillHover: Sky.containerHover
-                        icon: Sky.iconWorkspace
+                        active: agent.running
+                        activeShape: "square"
+                        icon: agent.running ? Sky.iconStop : agentCursor.label ? Sky.iconClose : Sky.iconWorkspace
                         iconSize: 21
-                        label: qsTr("New agent workspace")
-                        onClicked: workspaces.create()
+                        label: agent.running ? qsTr("Stop the agent") : agentCursor.label
+                            ? qsTr("Clear highlight") : qsTr("New agent workspace")
+                        onClicked: {
+                            if (agent.running) agent.stop()
+                            else if (agentCursor.label) agentCursor.clearHighlight()
+                            else workspaces.create()
+                        }
                     }
                 }
 

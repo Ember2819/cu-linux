@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(skyhand VERSION 0.3.0 LANGUAGES C CXX)
+project(skyhand VERSION 0.4.0 LANGUAGES C CXX)
 
 # Where the in-app updater looks for releases, as owner/repository on GitHub.
 set(SKYHAND_UPDATE_REPO "Ember2819/cu-linux" CACHE STRING "GitHub repository Skyhand updates from")
@@ -12,7 +12,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 Test)
+find_package(Qt6 REQUIRED COMPONENTS Core Concurrent Gui Network Qml Quick QuickControls2 Test)
 # Draws the pill on Wayland's overlay layer, above every window.
 find_package(LayerShellQt REQUIRED)
 
@@ -42,7 +42,7 @@ list(REMOVE_ITEM skyhand_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
 add_library(skyhand_core STATIC ${skyhand_sources})
 target_include_directories(skyhand_core PUBLIC src)
 target_link_libraries(skyhand_core PUBLIC
-  Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 skyhand_protocols)
+  Qt6::Core Qt6::Concurrent Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 skyhand_protocols)
 target_compile_options(skyhand_core PUBLIC -Wall -Wextra)
 target_compile_definitions(skyhand_core PUBLIC SKYHAND_VERSION="${PROJECT_VERSION}"
                                                SKYHAND_UPDATE_REPO="${SKYHAND_UPDATE_REPO}")

@@ -13,10 +13,10 @@ void Backend::attach(AgentCursor *cursor, AgentWorkspaces *workspaces) {
 }
 
 bool Backend::validCommand(const QStringList &words) {
-    static const QStringList single{"show", "hide", "toggle", "prompt", "settings", "stop", "quit", "demo"};
+    static const QStringList single{"show", "hide", "toggle", "prompt", "settings", "pause", "resume", "stop", "quit", "demo"};
     if (words.size() == 1 && single.contains(words[0]))
         return true;
-    if (words.value(0) == "ask")
+    if (words.value(0) == "ask" || words.value(0) == "guide")
         return words.size() > 1;
     if (words.value(0) != "workspace")
         return false;
@@ -32,6 +32,11 @@ bool Backend::handleCommand(const QString &command) {
     if (!validCommand(words))
         return false;
     const QString verb = words[0];
+    if (verb == "guide") {
+        show();
+        emit guideRequested(command.section(' ', 1).trimmed());
+        return true;
+    }
     if (verb == "ask") {
         show();
         openDrawer();
@@ -50,7 +55,11 @@ bool Backend::handleCommand(const QString &command) {
     } else if (verb == "settings") {
         show();
         openSettings();
-    } else if (verb == "stop")
+    } else if (verb == "pause")
+        emit pauseRequested();
+    else if (verb == "resume")
+        emit resumeRequested();
+    else if (verb == "stop")
         emit stopRequested();
     else if (verb == "quit")
         emit quitRequested();

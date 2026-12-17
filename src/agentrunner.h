@@ -8,6 +8,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QProcess>
+#include <QTemporaryFile>
 #include <memory>
 
 #include "computer.h"
@@ -24,6 +25,9 @@ class Settings;
 class AgentRunner : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
+    Q_PROPERTY(bool paused READ paused NOTIFY pausedChanged)
+    Q_PROPERTY(bool onScreen READ onScreen NOTIFY runningChanged)
+    Q_PROPERTY(QString mode READ mode WRITE setMode NOTIFY modeChanged)
     // What it's doing now ("Clicking"), or empty.
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     // Its last word: what it did or found.
@@ -42,6 +46,11 @@ public:
     ~AgentRunner() override;
 
     bool running() const { return m_running; }
+    bool paused() const { return m_paused; }
+    bool onScreen() const { return m_target == "screen"; }
+    QString mode() const { return m_mode; }
+    void setMode(const QString &mode);
+    Q_INVOKABLE QString targetFor(const QString &prompt) const;
     QString status() const { return m_status; }
     QString answer() const { return m_answer; }
     QString problem() const { return m_problem; }
@@ -49,6 +58,8 @@ public:
     bool inConversation() const { return !m_session.isEmpty(); }
 
     Q_INVOKABLE void start(const QString &prompt);
+    Q_INVOKABLE void pause();
+    Q_INVOKABLE void resume();
     Q_INVOKABLE void stop();
     Q_INVOKABLE void focusWorkspace();
     Q_INVOKABLE void clear();
@@ -73,14 +84,14 @@ public:
     // so it has only Skyhand's tools.
     static QStringList codexMcpServers(const QByteArray &configToml);
     static QStringList codexArguments(const QString &model, const QString &skyhand, const QString &token,
-                                      const QStringList &otherServers, const QString &session = {});
+                                      const QStringList &otherServers, const QString &session = {}, bool guide = false);
     static QStringList opencodeArguments(const QString &model, const QString &session = {});
     // The MCP servers in OpenCode's config, turned off for a run likewise.
     static QStringList opencodeMcpServers(const QByteArray &configJsonc);
-    static QByteArray opencodeConfig(const QString &skyhand, const QString &token, const QStringList &otherServers = {});
+    static QByteArray opencodeConfig(const QString &skyhand, const QString &token, const QStringList &otherServers = {}, bool guide = false);
     static QStringList claudeArguments(const QString &model, const QByteArray &mcpConfig, const QString &session = {});
     // Only Skyhand's server, passed with --strict-mcp-config.
-    static QByteArray claudeMcpConfig(const QString &skyhand, const QString &token);
+    static QByteArray claudeMcpConfig(const QString &skyhand, const QString &token, bool guide = false);
     // Reads one line of the CLI's JSON output: a final answer, or an error.
     struct Event {
         QString answer;
@@ -95,6 +106,8 @@ public:
 
 signals:
     void runningChanged();
+    void pausedChanged();
+    void modeChanged();
     void statusChanged();
     void answerChanged();
     void problemChanged();
@@ -102,7 +115,12 @@ signals:
     void conversationChanged();
 
 private:
-    void launch(const Screen &screen, const QString &prompt);
+    void prepare();
+    void launch(const Screen &screen);
+    void captureInitialFrame(const Screen &screen);
+    void runCli(const Screen &screen, const QString &frame);
+    void consumeOutput(bool final);
+    void cancelTurn();
     void finish(const QString &problem);
     void setStatus(const QString &status);
     void setProblem(const QString &problem);
@@ -121,6 +139,14 @@ private:
     std::unique_ptr<CursorView> m_view;
     QLocalServer m_server;
     QPointer<QProcess> m_process;
+    QString m_mode;
+    QString m_target;
+    QString m_prompt;
+    QString m_model;
+    bool m_paused = false;
+    bool m_preparing = false;
+    bool m_interrupted = false;
+    std::unique_ptr<QTemporaryFile> m_frame;
     QString m_backend;
     QString m_token;
     QByteArray m_stdout;
@@ -148,5 +174,7 @@ private:
     };
     // Tool calls run one at a time: one pointer, one keyboard.
     QList<Pending> m_queue;
-    bool m_busy = false;
+    Computer::Done m_pending;
+    QJsonObject m_previousAction;
+    int m_repeats = 0;
 };

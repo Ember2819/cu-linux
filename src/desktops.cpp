@@ -112,6 +112,7 @@ void Desktops::run(const QString &program, const QStringList &arguments, const Q
             process->deleteLater();
         }
     });
+    QTimer::singleShot(4000, process, &QProcess::kill);
     process->start(program, arguments);
 }
 

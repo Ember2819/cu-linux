@@ -41,7 +41,9 @@ const char *usage = "Usage: skyhand [command]\n"
                     "  toggle                    Show the pill, or hide it if it's showing (for a keybinding)\n"
                     "  prompt                    Show the pill with the prompt drawer open, ready to type\n"
                     "  ask <prompt>              Give the agent a prompt, as if typed into the drawer\n"
+                    "  guide <prompt>            Point out controls on your screen without sending input\n"
                     "  settings                  Show the pill with the settings drawer open\n"
+                    "  pause | resume            Take over or continue the current task\n"
                     "  stop                      Stop the agent that's running\n"
                     "  hide                      Hide the pill; Skyhand keeps running\n"
                     "  demo                      Run the agent cursor around the screen (debugging)\n"
@@ -164,8 +166,8 @@ int main(int argc, char *argv[]) {
     // Modes the agent's side of Skyhand runs in, not meant to be typed.
     // The agent CLI may hand its MCP servers a bare environment, without
     // XDG_RUNTIME_DIR, so the socket comes on the command line.
-    if (words.size() == 5 && words[0] == "mcp" && words[1] == "--run" && words[3] == "--socket")
-        return McpServer::run(words[4], words[2]);
+    if (words.size() == 5 && (words[0] == "mcp" || words[0] == "mcp-guide") && words[1] == "--run" && words[3] == "--socket")
+        return McpServer::run(words[4], words[2], words[0] == "mcp-guide");
     if (words.size() == 1 && words[0] == "cursor-host")
         return runCursorHost(argc, argv);
     const QString command = words.join(' ');
@@ -189,7 +191,7 @@ int main(int argc, char *argv[]) {
         if (Instance::send(Instance::defaultPath(), command.toUtf8()))
             return 0;
         // Nothing running, so nothing to hide or quit.
-        if (command == "hide" || command == "stop" || command == "quit")
+        if (command == "hide" || command == "pause" || command == "resume" || command == "stop" || command == "quit")
             return 0;
     }
 
@@ -223,12 +225,34 @@ int main(int argc, char *argv[]) {
     ModelCatalog models(ModelCatalog::defaultCacheFile(), look ? QString() : "https://models.dev/api.json");
     AgentRunner agent(&settings, &models, &workspaces, &cursor, look ? QString() : "hyprctl");
     QObject::connect(&backend, &Backend::promptSubmitted, &agent, &AgentRunner::start);
+    QObject::connect(&backend, &Backend::guideRequested, &agent, [&agent](const QString &prompt) {
+        agent.stop();
+        agent.setMode("guide");
+        agent.start(prompt);
+    });
+    QObject::connect(&backend, &Backend::pauseRequested, &agent, &AgentRunner::pause);
+    QObject::connect(&backend, &Backend::resumeRequested, &agent, &AgentRunner::resume);
     QObject::connect(&backend, &Backend::stopRequested, &agent, &AgentRunner::stop);
     // Typing on the user's screen, the agent's keys must reach the window
     // under its pointer, not the pill's prompt.
-    auto followAgent = [&] { backend.setAgentOnScreen(agent.running() && agent.workspace().isEmpty()); };
+    auto followAgent = [&] {
+        const bool controlling = agent.running() && agent.onScreen() && !agent.paused();
+        backend.setAgentOnScreen(controlling);
+        if (controlling) {
+            backend.closeDrawer();
+            backend.closeSettings();
+        }
+    };
     QObject::connect(&agent, &AgentRunner::runningChanged, &backend, followAgent);
-    QObject::connect(&agent, &AgentRunner::workspaceChanged, &backend, followAgent);
+    QObject::connect(&agent, &AgentRunner::pausedChanged, &backend, followAgent);
+    // Opening a drawer while Skyhand uses the foreground hands the keyboard
+    // back to the user before a correction or dictation reaches the prompt.
+    auto takeOver = [&] {
+        if (agent.running() && agent.onScreen() && (backend.drawerOpen() || backend.settingsOpen()))
+            agent.pause();
+    };
+    QObject::connect(&backend, &Backend::drawerOpenChanged, &agent, takeOver);
+    QObject::connect(&backend, &Backend::settingsOpenChanged, &agent, takeOver);
     // Finishing while the drawer is shut, the agent says how it went in a
     // notification, since nobody's looking at the pill.
     QObject::connect(&agent, &AgentRunner::runningChanged, &backend, [&agent, &backend, look] {

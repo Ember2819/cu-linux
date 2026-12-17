@@ -1,10 +1,10 @@
 #pragma once
 
-#include <QHash>
 #include <QJsonObject>
 #include <QObject>
 #include <QPointF>
 #include <QPointer>
+#include <QProcess>
 #include <QSize>
 #include <QStringList>
 #include <QVariantAnimation>
@@ -26,7 +26,7 @@ public:
     virtual void hide() = 0;
 };
 
-// The agent's hands and eyes: the seven tools, done on a Screen. Everything
+// The agent's hands and eyes: the tools, done on a Screen. Everything
 // the agent points at is in the pixels of its latest screenshot, which is at
 // most maxWidth wide; each action ends with a fresh screenshot, so the agent
 // sees what it did without asking.
@@ -42,7 +42,10 @@ public:
     ~Computer() override;
 
     // Starts working on a screen, drawing the cursor with view (may be null).
-    bool begin(const Screen &screen, CursorView *view, QString *error);
+    bool begin(const Screen &screen, CursorView *view, QString *error, bool guide = false);
+    void setSpeed(const QString &speed) { m_speed = speed; }
+    static QStringList keyArguments(const QString &chord);
+    static bool guideTool(const QString &name);
     void end();
     bool active() const { return m_active; }
     Screen screen() const { return m_screen; }
@@ -71,19 +74,33 @@ public:
     static QString describe(const QString &tool, const QJsonObject &arguments);
 
 signals:
+    void highlighted(const QPointF &position, const QString &label);
     void acting(const QString &description);
 
 private:
-    void screenshot(const QString &note, const Done &done);
+    void perform(const QString &tool, const QJsonObject &arguments, const Done &done);
+    void screenshot(const QString &note, const Done &done, const QRect &crop = {});
+    void capture(const QString &note, const Done &done, const QRect &crop);
+    void focusedWindow(const std::function<void(QString)> &ready);
+    QProcess *helper(const QString &program, const QStringList &args, int timeout,
+                     const std::function<void(bool, QByteArray, QString)> &finished);
+    int delay(int balanced) const;
     void moveTo(const QPointF &to, int extraMs, const std::function<void()> &arrived);
-    void click(unsigned button, const QPointF &at, const Done &done);
+    void click(unsigned button, const QPointF &at, int count, const Done &done);
+    void press(unsigned button, int count, const Done &done);
     void drag(const QPointF &from, const QPointF &to, const Done &done);
-    void typeText(const QString &text, bool enter, const Done &done);
+    void keyboard(const QStringList &args, const QByteArray &input, const Done &done);
     void launch(const QString &name, const Done &done);
     void afterAction(const QString &note, int settleMs, const Done &done);
-    QHash<QString, QString> environment() const;
     bool point(const QJsonObject &arguments, const QString &x, const QString &y, QPointF *out, QString *error) const;
 
+    // Timer and process callbacks are scoped to exactly one run.
+    std::unique_ptr<QObject> m_run;
+    QPointer<QProcess> m_helper;
+    QString m_speed = "balanced";
+    QString m_focus;
+    bool m_observed = false;
+    bool m_guide = false;
     bool m_active = false;
     Screen m_screen;
     CursorView *m_view = nullptr;

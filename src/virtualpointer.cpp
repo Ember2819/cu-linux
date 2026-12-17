@@ -64,13 +64,26 @@ void VirtualPointer::moveTo(const QPointF &point, const QRect &layout) {
 void VirtualPointer::setButton(unsigned button, bool pressed) {
     if (!m_pointer)
         return;
+    m_pressed = pressed ? button : 0;
     zwlr_virtual_pointer_v1_button(m_pointer, now(), button,
                                    pressed ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED);
     zwlr_virtual_pointer_v1_frame(m_pointer);
     flush();
 }
 
+void VirtualPointer::scroll(int steps, bool horizontal) {
+    if (!m_pointer)
+        return;
+    const auto axis = horizontal ? WL_POINTER_AXIS_HORIZONTAL_SCROLL : WL_POINTER_AXIS_VERTICAL_SCROLL;
+    zwlr_virtual_pointer_v1_axis_source(m_pointer, WL_POINTER_AXIS_SOURCE_WHEEL);
+    zwlr_virtual_pointer_v1_axis_discrete(m_pointer, now(), axis, wl_fixed_from_int(steps * 15), steps);
+    zwlr_virtual_pointer_v1_frame(m_pointer);
+    flush();
+}
+
 void VirtualPointer::disconnect() {
+    if (m_pressed)
+        setButton(m_pressed, false);
     if (m_pointer)
         zwlr_virtual_pointer_v1_destroy(m_pointer);
     if (manager)

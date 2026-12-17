@@ -41,7 +41,7 @@ bool sendAll(int fd, const QByteArray &data) {
 
 } // namespace
 
-QJsonObject handle(const QJsonObject &message, const Forward &forward) {
+QJsonObject handle(const QJsonObject &message, const Forward &forward, bool guide) {
     const QString method = message.value("method").toString();
     const QJsonValue id = message.value("id");
     // Notifications (initialized, cancelled) have no id and want no answer.
@@ -55,14 +55,20 @@ QJsonObject handle(const QJsonObject &message, const Forward &forward) {
                              {"protocolVersion", version},
                              {"capabilities", QJsonObject{{"tools", QJsonObject{}}}},
                              {"serverInfo", QJsonObject{{"name", "skyhand"}, {"version", SKYHAND_VERSION}}},
-                             {"instructions", "Skyhand's tools see and use the computer's screen. Start with a "
-                                              "screenshot; every other tool answers with a fresh one."},
+                             {"instructions", "Skyhand's tools see and use the computer's screen. Use the attached "
+                                              "screen if provided, otherwise call screenshot. Review each "
+                                              "action's result before acting again."},
                          });
     }
     if (method == "ping")
         return reply(id, {});
-    if (method == "tools/list")
-        return reply(id, QJsonObject{{"tools", Computer::tools()}});
+    if (method == "tools/list") {
+        QJsonArray tools;
+        for (const auto &tool : Computer::tools())
+            if (!guide || Computer::guideTool(tool.toObject().value("name").toString()))
+                tools << tool;
+        return reply(id, QJsonObject{{"tools", tools}});
+    }
     if (method == "tools/call") {
         const QJsonObject params = message.value("params").toObject();
         return reply(id, forward(params.value("name").toString(), params.value("arguments").toObject()));
@@ -114,7 +120,7 @@ QJsonObject forward(const QString &socket, const QString &token, const QString &
     return result;
 }
 
-int run(const QString &socket, const QString &token) {
+int run(const QString &socket, const QString &token, bool guide) {
     std::ios::sync_with_stdio(false);
     std::string line;
     while (std::getline(std::cin, line)) {
@@ -128,7 +134,7 @@ int run(const QString &socket, const QString &token) {
         else
             response = handle(document.object(), [&](const QString &tool, const QJsonObject &arguments) {
                 return McpServer::forward(socket, token, tool, arguments);
-            });
+            }, guide);
         if (response.isEmpty())
             continue;
         const QByteArray out = QJsonDocument(response).toJson(QJsonDocument::Compact) + '\n';

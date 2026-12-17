@@ -9,9 +9,11 @@
 // The agent's own pointer: a fluffy cursor drawn on a click-through overlay,
 // beside the user's real one, so it's always clear what the agent is doing.
 // The agent moves it in screen pixels; the overlay springs it smoothly to
-// wherever it was last sent. For now a debug demo drives it.
+// wherever it was last sent. A guide marker can also appear independently.
 class AgentCursor : public QObject {
     Q_OBJECT
+    Q_PROPERTY(QString label READ label NOTIFY highlightChanged)
+    Q_PROPERTY(QPointF marker READ marker NOTIFY highlightChanged)
     Q_PROPERTY(bool active READ active NOTIFY activeChanged)
     Q_PROPERTY(QPointF position READ position NOTIFY positionChanged)
     // The overlay's size, which the overlay reports; the demo is laid out in it.
@@ -21,6 +23,10 @@ class AgentCursor : public QObject {
 public:
     explicit AgentCursor(QObject *parent = nullptr);
 
+    QString label() const { return m_label; }
+    QPointF marker() const { return m_marker; }
+    void highlight(const QPointF &position, const QString &label);
+    Q_INVOKABLE void clearHighlight();
     bool active() const { return m_active; }
     QPointF position() const { return m_position; }
     QSizeF area() const { return m_area; }
@@ -47,6 +53,7 @@ public:
     QList<Step> demoScript() const;
 
 signals:
+    void highlightChanged();
     void activeChanged();
     void positionChanged();
     void areaChanged();
@@ -57,6 +64,9 @@ private:
     void next();
     void setActive(bool active);
 
+    QPointF m_marker;
+    QString m_label;
+    QTimer m_expiry;
     bool m_active = false;
     QPointF m_position;
     QSizeF m_area{1920, 1080};

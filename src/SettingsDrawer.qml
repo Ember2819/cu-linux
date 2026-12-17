@@ -21,6 +21,7 @@ Item {
     Behavior on p { DitherSpring { kind: "springy" } }
 
     property string tab: "agent"
+    onTabChanged: if (tab !== "actions" && preferences) settings.instructions = preferences.text
 
     readonly property real openWidth: 320
     readonly property real openHeight: content.implicitHeight + 40
@@ -34,7 +35,7 @@ Item {
     Behavior on height { enabled: drawer.p > 0.99; DitherSpring { kind: "snappy"; epsilon: 0.25 } }
 
     // Ctrl+Tab goes to the next page.
-    readonly property var tabs: ["agent", "app", "look"]
+    readonly property var tabs: ["agent", "actions", "app", "look"]
     Shortcut {
         sequence: "Ctrl+Tab"
         enabled: backend.settingsOpen
@@ -46,6 +47,8 @@ Item {
         function onSettingsOpenChanged() {
             if (backend.settingsOpen)
                 integration.refresh()
+            else
+                settings.instructions = preferences.text
         }
     }
 
@@ -56,6 +59,7 @@ Item {
     component Chips: Row {
         id: chips
         property var options: []
+        property int extra: 28
         property string value
         signal picked(string value)
         spacing: 8
@@ -66,7 +70,7 @@ Item {
                 required property var modelData
                 readonly property bool selected: chips.value === modelData.value
                 objectName: "chip-" + modelData.value
-                width: chipLabel.implicitWidth + 28
+                width: chipLabel.implicitWidth + chips.extra
                 height: 34
                 radius: selected ? height * 0.28 : chipTap.pressed ? height * 0.22 : height / 2
                 color: selected ? Sky.primary : chipHover.hovered ? Sky.containerHover : "transparent"
@@ -242,13 +246,16 @@ Item {
                     color: Sky.ink
                     font: Sky.titleFont
                 }
-                // Three pages: the agent, the app itself, and how it looks.
+                // Compact tabs leave room for translated names.
                 Chips {
                     id: tabChips
                     objectName: "tabChips"
+                    extra: 18
+                    spacing: 5
                     x: header.beside ? header.width - width : 0
                     y: header.beside ? (40 - height) / 2 : 44
                     options: [{ value: "agent", label: qsTr("Agent") },
+                              { value: "actions", label: qsTr("Actions") },
                               { value: "app", label: updater.state === "available" ? qsTr("App •") : qsTr("App") },
                               { value: "look", label: qsTr("Look") }]
                     value: drawer.tab
@@ -364,6 +371,49 @@ Item {
                     text: qsTr("Missing %1, which the agent needs. Install with: sudo pacman -S %2")
                               .arg(integration.missing.join(", ")).arg(integration.missing.join(" "))
                 }
+            }
+
+            Column {
+                width: parent.width
+                spacing: 8
+                visible: drawer.tab === "actions"
+                Heading { text: qsTr("Action speed") }
+                Chips {
+                    extra: 20
+                    options: [{ value: "fast", label: qsTr("Fast") },
+                              { value: "balanced", label: qsTr("Balanced") },
+                              { value: "deliberate", label: qsTr("Deliberate") }]
+                    value: settings.actionSpeed
+                    onPicked: value => settings.actionSpeed = value
+                }
+                Note { text: qsTr("Controls pointer travel and the wait for apps to respond.") }
+                Item { width: 1; height: 6 }
+                Heading { text: qsTr("Custom instructions") }
+                ScrollView {
+                    width: parent.width; height: 126
+                    clip: true
+                    TextArea {
+                        id: preferences
+                        objectName: "preferences"
+                        padding: 14
+                        text: settings.instructions
+                        placeholderText: qsTr("For example, use Firefox for browsing.")
+                        wrapMode: TextEdit.Wrap
+                        color: Sky.ink
+                        font: Sky.bodyFont
+                        placeholderTextColor: Sky.inkFaint
+                        selectionColor: Sky.selection
+                        selectedTextColor: Sky.ink
+                        onTextChanged: if (length > 1000) remove(1000, length)
+                        onActiveFocusChanged: if (!activeFocus) settings.instructions = text
+                        background: Rectangle {
+                            radius: 16
+                            color: Sky.containerLow
+                            border.color: preferences.activeFocus ? Sky.primary : Sky.edge
+                        }
+                    }
+                }
+                Note { text: qsTr("Included with every request. Leave out passwords and private details.") }
             }
 
             // The app page.

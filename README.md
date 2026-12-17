@@ -69,6 +69,30 @@ your computer. Tap the status line in the drawer to go watch. Say "on my
 screen" in the prompt to have it use your screen instead. You can follow up
 ("now add 13 to that") and it remembers the conversation.
 
+### Stay in control
+
+The three chips above the prompt show where the next request will run.
+**Workspace** uses the separate agent desktop. **My screen** lets the agent
+operate the focused monitor. **Guide me** lets it look at that monitor and
+point things out. In Guide mode Skyhand only exposes observation and highlight
+tools and rejects input and app launches. Tap a selected override again to
+return to automatic routing. Follow-ups normally stay on the same desktop.
+
+Try “Where can I change the font size?” in Guide mode. A labeled ring marks
+the control for 20 seconds without moving the pointer. Tap the × on the pill
+to clear it early. Switch to My screen to ask Skyhand to make a change.
+
+- **Correct a task** by typing or dictating an update and pressing Enter. The
+  agent interrupts the old turn and checks the screen again. It resumes the
+  CLI conversation when the backend has supplied a session ID.
+- **Pause** in the drawer to take over. Opening the prompt or settings while
+  Skyhand uses your screen also pauses it. Press Enter with an empty prompt
+  or tap Play to continue. The foreground drawer closes during actions so
+  the target stays visible.
+- **Stop** from the pill or drawer to end the task. This cancels pending
+  input and releases held pointer buttons. It can't undo completed actions
+  or close apps the agent already launched.
+
 ### Updates
 
 Skyhand checks for new releases once a day. When there is one, a dot shows on
@@ -131,22 +155,31 @@ agent is doing ("Clicking…"), then shows its answer.
   (`--strict-mcp-config`). Skyhand's tools are pre-approved and everything else
   is denied (`--permission-mode dontAsk`), since headless it can't ask.
 
-The agent gets seven tools, through `skyhand mcp`, an MCP server the CLI
+In action mode the agent gets thirteen tools through `skyhand mcp`, an MCP server the CLI
 starts, which hands each call to the running Skyhand:
 
 | Tool | What it does |
 | --- | --- |
 | `screenshot` | Looks at the screen |
+| `zoom` | Inspects a 2× detail with full-screen ruler labels |
+| `highlight` | Places a click-through marker and note on your screen |
+| `wait` | Waits 100–5000 ms for a transition, then looks again |
 | `move_mouse` | Moves the pointer to a point |
-| `left_click`, `right_click` | Moves there and clicks |
+| `left_click`, `right_click`, `double_click` | Moves there and clicks |
+| `scroll` | Scrolls the pane under a point vertically or horizontally |
+| `key` | Sends one key or chord such as Escape, Ctrl+L or Ctrl+Shift+Z |
 | `drag` | Presses at one point, moves to another, lets go |
 | `type` | Types text (a newline presses Enter) |
 | `launch_app` | Opens an app by its name in the launcher |
 
-Coordinates are pixels in the latest screenshot, at most 1280 wide, with faint
-lines every 100 pixels numbered along the edges for the model to measure from.
-Every action answers with a fresh screenshot, so the agent sees what it did
-without asking, and is told to check that each click hit what it meant.
+Coordinates are absolute pixels in the full screenshot, at most 1280 wide
+and 1600 high. Rulers are spaced 100 pixels apart, or 50 in a zoomed view.
+Codex and OpenCode get the initial image with the prompt. Skyhand deletes its
+temporary attachment when the turn ends. CLI backends may retain their own
+history. Input actions return a fresh screenshot so the agent can verify
+the result. A change in the focused window on your screen blocks input
+until the agent looks again. Repeated identical clicks, drags, app launches
+and text entries are limited to two consecutive attempts.
 
 **Only models that can see.** Skyhand works from screenshots, so it checks the
 model in [models.dev](https://models.dev)'s catalog (cached for a day in
@@ -172,8 +205,9 @@ X11-only app can't open there. Browsers get a profile of their own
 otherwise open the window on your screen. Apps that hand off to a copy
 already running over D-Bus (Nautilus, for one) may still open on your screen.
 
-The agent stops short of buying things, sending messages, deleting your
-things or entering passwords, and says so instead. The last run's prompt and
+The agent is instructed to stop before buying things, sending messages,
+deleting your things or entering passwords. These instructions depend on
+the model. Keep an eye on sensitive tasks. The last run's prompt and
 the CLI's output are in `~/.local/state/skyhand/last-run.log`.
 
 ## The agent's cursor
@@ -187,7 +221,7 @@ draws it there. `skyhand demo` sends it around the screen to look at.
 
 ## Settings
 
-Three pages (Ctrl+Tab goes to the next), saved in
+Four pages (Ctrl+Tab goes to the next), saved in
 `~/.config/skyhand/settings.json`.
 
 **Agent**
@@ -198,6 +232,15 @@ Three pages (Ctrl+Tab goes to the next), saved in
   Claude's `settings.json`, or OpenCode's config or the model it last used). OpenCode's are
   `provider/model`. A line underneath says whether it can see.
 - **Works in**: its own workspace, or your screen.
+
+**Actions**
+
+- **Action speed** sets pointer travel time and the delay before Skyhand
+  inspects the result. Choose Fast, Balanced (default) or Deliberate. The
+  model and network have their own latency.
+- **Custom instructions** add up to 1,000 characters of preferences to
+  requests, for example “Use Firefox for browsing.” These are saved locally
+  and sent to your selected backend. Keep sensitive information out.
 
 **App**
 
@@ -249,7 +292,8 @@ the pill leaves the keyboard alone.
 | --- | --- |
 | `Super + H` | Show or hide the pill (`skyhand toggle`) |
 | `Super + Shift + H` | Show the pill with the prompt open (`skyhand prompt`) |
-| `Enter` | Send the prompt |
+| `Enter` | Send a prompt or correction, or resume when paused with an empty prompt |
+| `Ctrl + D` | Toggle dictation in the prompt drawer |
 | `Shift + Enter` | New line |
 | `Escape` | Close the drawer or the settings |
 
@@ -265,13 +309,15 @@ o.bind("SUPER + SHIFT + H", "Skyhand prompt", { launch = "skyhand prompt" })
 ```
 skyhand show | toggle | prompt | settings | hide | quit | --version
 skyhand ask <prompt>     # give the agent a prompt, as if typed
+skyhand guide <prompt>   # show me where, without input
+skyhand pause | resume   # take over or continue the task
 skyhand stop             # stop the agent
 skyhand demo
 skyhand workspace new | focus agent-N | close agent-N
 ```
 
 Only one copy runs. Later commands go to it over `$XDG_RUNTIME_DIR/skyhand.sock`,
-so a keybinding returns at once. Every command except `hide`, `stop` and `quit`
+so a keybinding returns at once. Every command except `hide`, `pause`, `resume`, `stop` and `quit`
 starts Skyhand if it isn't running; workspace commands start it with the pill
 hidden. Closing an agent workspace from the bar ends its agent desktop.
 
@@ -313,6 +359,7 @@ so it reads over whatever window it points at.
 ```
 bin/build                                # cmake into build/
 bin/test                                 # build, then run the tests offscreen
+python3 tests/wayland_smoke.py           # test input in a private headless Sway with a simulated CLI
 cmake --install build --prefix ~/.local  # put skyhand on PATH and in the launcher
 bin/install-bar-widget                   # show agent workspaces on the Omarchy bar
 bin/package                              # the Arch package, into dist/
@@ -324,7 +371,7 @@ Bump the version in `CMakeLists.txt` (the package takes it from there), commit,
 and push a tag for it:
 
 ```
-git tag v0.3.0 && git push origin v0.3.0
+git tag v0.4.0 && git push origin v0.4.0
 ```
 
 The release workflow builds the package in an Arch container, runs the tests,

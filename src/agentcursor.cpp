@@ -3,8 +3,25 @@
 #include <cmath>
 
 AgentCursor::AgentCursor(QObject *parent) : QObject(parent) {
+    m_expiry.setSingleShot(true);
+    connect(&m_expiry, &QTimer::timeout, this, &AgentCursor::clearHighlight);
     m_timer.setSingleShot(true);
     connect(&m_timer, &QTimer::timeout, this, &AgentCursor::next);
+}
+
+void AgentCursor::highlight(const QPointF &position, const QString &label) {
+    m_marker = position;
+    m_label = label;
+    m_expiry.start(20000);
+    emit highlightChanged();
+}
+
+void AgentCursor::clearHighlight() {
+    if (m_label.isEmpty())
+        return;
+    m_expiry.stop();
+    m_label.clear();
+    emit highlightChanged();
 }
 
 void AgentCursor::setArea(const QSizeF &area) {

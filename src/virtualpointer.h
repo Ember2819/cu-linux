@@ -34,6 +34,7 @@ public:
     void moveTo(const QPointF &point, const QRect &layout);
     void setButton(unsigned button, bool pressed);
 
+    void scroll(int steps, bool horizontal);
     void disconnect();
 
     // Registry callbacks need to reach these.
@@ -48,4 +49,5 @@ private:
     wl_registry *m_registry = nullptr;
     zwlr_virtual_pointer_v1 *m_pointer = nullptr;
     QElapsedTimer m_clock;
+    unsigned m_pressed = 0;
 };

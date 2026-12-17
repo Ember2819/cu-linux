@@ -27,7 +27,7 @@ Window {
     // Once it has shrunk away, the overlay unmaps. A cursor that goes away
     // before it ever popped in has no shrinking to wait for.
     function hideWhenGone() {
-        if (!agentCursor.active && presence <= 0.02)
+        if (!agentCursor.active && !agentCursor.label && presence <= 0.02)
             win.visible = false
     }
 
@@ -46,6 +46,12 @@ Window {
                 win.hideWhenGone()
             }
         }
+        function onHighlightChanged() {
+            if (agentCursor.label)
+                win.visible = true
+            else
+                win.hideWhenGone()
+        }
         function onClicked(at) {
             ripple.restart()
             squash.restart()
@@ -58,6 +64,55 @@ Window {
         gradient: Gradient {
             GradientStop { position: 0; color: "#253247" }
             GradientStop { position: 1; color: "#141b27" }
+        }
+    }
+
+    // The marker has its own lifetime and never moves the real pointer.
+    Item {
+        id: marker
+        objectName: "highlight"
+        visible: agentCursor.label.length > 0
+        x: agentCursor.marker.x
+        y: agentCursor.marker.y
+        z: 2
+        Rectangle {
+            width: 38; height: width; radius: width / 2
+            x: -width / 2; y: x
+            color: "transparent"
+            border.width: 3
+            border.color: Sky.cursorTag
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: -1
+                radius: width / 2
+                color: "transparent"
+                border.color: Sky.cursorBody
+            }
+            SequentialAnimation on scale {
+                running: marker.visible
+                loops: Animation.Infinite
+                NumberAnimation { from: 0.94; to: 1.1; duration: 850; easing.type: Easing.InOutSine }
+                NumberAnimation { from: 1.1; to: 0.94; duration: 850; easing.type: Easing.InOutSine }
+            }
+        }
+        Rectangle {
+            width: Math.min(250, caption.implicitWidth + 28)
+            height: caption.height + 16
+            radius: 14
+            x: Math.max(8 - marker.x, Math.min(-width / 2, win.width - marker.x - width - 8))
+            y: marker.y > height + 38 ? -height - 28 : 28
+            color: Sky.cursorTagEnd
+            border.color: Sky.cursorBody
+            Text {
+                id: caption
+                width: parent.width - 28
+                anchors.centerIn: parent
+                text: agentCursor.label
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Sky.cursorTagInk
+                font: Sky.buttonFont
+            }
         }
     }
 

@@ -498,6 +498,9 @@ private slots:
         QTRY_COMPARE(commands.count(), 2);
         QCOMPARE(commands.at(0).at(0).toString(), QString("toggle"));
         QCOMPARE(commands.at(1).at(0).toString(), QString("hide"));
+        QVERIFY(Instance::send(path, "ask first line\nstop\nquit"));
+        QTRY_COMPARE(commands.count(), 3);
+        QCOMPARE(commands.at(2).at(0).toString(), QString("ask first line\nstop\nquit"));
     }
 
     void instanceTakesOverAStaleSocket() {
@@ -651,6 +654,21 @@ private slots:
         QCOMPARE(again.model(), QString());
         Settings claude(file);
         QCOMPARE(claude.backend(), QString("claude"));
+    }
+
+    void actionPreferencesPersist() {
+        QTemporaryDir dir;
+        const auto file = dir.filePath("settings.json");
+        Settings settings(file);
+        QCOMPARE(settings.actionSpeed(), QString("balanced"));
+        settings.setActionSpeed("fast");
+        settings.setActionSpeed("bogus");
+        settings.setInstructions("  Use Firefox.\nPrefer keyboard shortcuts.   ");
+        Settings restored(file);
+        QCOMPARE(restored.actionSpeed(), QString("fast"));
+        QCOMPARE(restored.instructions(), QString("Use Firefox.\nPrefer keyboard shortcuts."));
+        restored.setInstructions(QString(1500, 'a'));
+        QCOMPARE(restored.instructions().size(), 1000);
     }
 
     void settingsKeepTheLook() {
@@ -885,8 +903,15 @@ private slots:
         QStringList names;
         for (const QJsonValue &tool : tools)
             names << tool.toObject().value("name").toString();
-        QCOMPARE(names, (QStringList{"screenshot", "move_mouse", "left_click", "right_click", "drag", "type",
-                                     "launch_app"}));
+        QCOMPARE(names, (QStringList{"screenshot", "zoom", "highlight", "wait", "move_mouse", "left_click",
+                                     "double_click", "scroll", "key", "right_click", "drag", "type", "launch_app"}));
+
+        const QJsonArray guide = McpServer::handle({{"id", 5}, {"method", "tools/list"}}, forward, true)
+                                     .value("result").toObject().value("tools").toArray();
+        QStringList safeNames;
+        for (const auto &tool : guide)
+            safeNames << tool.toObject()["name"].toString();
+        QCOMPARE(safeNames, (QStringList{"screenshot", "zoom", "highlight", "wait"}));
 
         const QJsonObject call = McpServer::handle(
             QJsonObject{{"jsonrpc", "2.0"}, {"id", "c"}, {"method", "tools/call"},
@@ -955,6 +980,32 @@ private slots:
         agent.start("open firefox");
         QVERIFY(!agent.running());
         QVERIFY(agent.problem().contains("mystery-1"));
+    }
+
+    void agentHandlesInterruptions() {
+        QTemporaryDir dir;
+        Settings settings(dir.filePath("settings.json"));
+        ModelCatalog models(dir.filePath("vision.json"), {}, dir.path());
+        AgentWorkspaces workspaces(dir.filePath("state.json"), fakeHyprctl(dir.path()), {});
+        AgentCursor cursor;
+        AgentRunner agent(&settings, &models, &workspaces, &cursor, fakeHyprctl(dir.path()));
+        agent.setMode("guide");
+        QCOMPARE(agent.targetFor("in the background"), QString("screen"));
+        agent.start("show me the menu");
+        QVERIFY(agent.running() && agent.onScreen());
+        agent.pause();
+        QVERIFY(agent.running() && agent.paused());
+        agent.setMode("agent-workspace");
+        QCOMPARE(agent.mode(), QString("guide"));
+        agent.start("just the first step");
+        QVERIFY(agent.running() && !agent.paused());
+        agent.stop();
+        QVERIFY(!agent.running() && !agent.paused());
+        QTest::qWait(100);
+        QVERIFY(agent.problem().isEmpty());
+        agent.startOver();
+        QVERIFY(agent.mode().isEmpty());
+        QCOMPARE(agent.targetFor("work in the background"), QString("agent-workspace"));
     }
 
     void agentInfersWhereToWork() {
@@ -1088,11 +1139,45 @@ private slots:
     void computerMapsScreenshotPixels() {
         QCOMPARE(Computer::imageSize(QSize(2560, 1440)), QSize(1280, 720));
         QCOMPARE(Computer::imageSize(QSize(1200, 800)), QSize(1200, 800));
-        QCOMPARE(Computer::tools().size(), 7);
+        QCOMPARE(Computer::tools().size(), 13);
         QJsonObject result;
         Computer computer;
         computer.call("left_click", QJsonObject{{"x", 1}, {"y", 1}}, [&](const QJsonObject &r) { result = r; });
         QVERIFY(result.value("isError").toBool());
+    }
+
+    void guideCannotInjectInput() {
+        Computer computer;
+        Screen screen;
+        screen.geometry = screen.layout = QRect(-1600, 100, 1600, 900);
+        screen.display = "deliberately-not-a-display";
+        QString error;
+        QVERIFY(computer.begin(screen, nullptr, &error, true));
+        QCOMPARE(computer.toGlobal({200, 180}), QPointF(-1350, 325));
+        for (const auto &definition : Computer::tools()) {
+            const auto name = definition.toObject()["name"].toString();
+            if (QStringList{"screenshot", "wait", "zoom", "highlight"}.contains(name))
+                continue;
+            QJsonObject result;
+            computer.call(name, {}, [&](const QJsonObject &reply) { result = reply; });
+            QVERIFY(result["isError"].toBool());
+            QVERIFY(result["content"].toArray().at(0).toObject()["text"].toString().contains("Guide mode"));
+        }
+        bool called = false;
+        computer.call("wait", {{"ms", 100}}, [&](const QJsonObject &) { called = true; });
+        computer.end();
+        QVERIFY(computer.begin(screen, nullptr, &error, true));
+        QTest::qWait(160);
+        QVERIFY(!called);
+    }
+
+    void keyboardChordsAreValidated() {
+        QCOMPARE(Computer::keyArguments("Ctrl+Shift+Z"), (QStringList{"-M", "ctrl", "-M", "shift", "-k", "z"}));
+        QCOMPARE(Computer::keyArguments("Enter"), (QStringList{"-k", "Return"}));
+        QCOMPARE(Computer::keyArguments("Alt+Left"), (QStringList{"-M", "alt", "-k", "Left"}));
+        for (const auto &bad : {"Ctrl+", "Ctrl+Ctrl+x", "ctrl+abc", "-s", "ctrl+a+b", "Shift"})
+            QVERIFY(Computer::keyArguments(bad).isEmpty());
+        QCOMPARE(Computer::imageSize(QSize(1440, 2560)), QSize(900, 1600));
     }
 
     void computerFindsApps() {
@@ -1114,6 +1199,9 @@ private slots:
         QCOMPARE(Computer::findApp("calc", dirs), QString("gnome-calculator"));
         QCOMPARE(Computer::findApp("btop", dirs), QString("xdg-terminal-exec btop"));
         QCOMPARE(Computer::findApp("photoshop", dirs), QString());
+        QVERIFY(write(dir.filePath("a/calc-extra.desktop"), "[Desktop Entry]\nName=Calculator Plus\nExec=other\n"));
+        QCOMPARE(Computer::findApp("calc", dirs), QString());
+        QCOMPARE(Computer::findApp("calc-extra", dirs), QString("other"));
 
         QCOMPARE(Computer::isolateBrowser("chromium --new-window", "/p"),
                  QString("chromium --new-window --user-data-dir=\"/p/chromium\" --no-first-run --no-default-browser-check --ozone-platform=wayland"));
@@ -1157,7 +1245,7 @@ private slots:
         // Once Hyprland has it, it's what the settings show.
         QVERIFY(write(dir.filePath("binds.json"), R"([{"modmask": 72, "key": "H", "description": "Skyhand"}])"));
         integration.refresh();
-        QCOMPARE(integration.shortcut(), QString("SUPER + ALT + H"));
+        QTRY_COMPARE(integration.shortcut(), QString("SUPER + ALT + H"));
     }
 
     void integrationPutsTheBarWidgetInPlaceOnce() {
@@ -1334,6 +1422,18 @@ private slots:
             QTest::mouseClick(window, Qt::LeftButton, {},
                               button->mapToScene({button->width() / 2, button->height() / 2}).toPoint());
         };
+        QTRY_VERIFY(drawer->property("p").toReal() > 0.99);
+        click("mode-guide");
+        QCOMPARE(agent.mode(), QString("guide"));
+        click("mode-agent-workspace");
+        QCOMPARE(agent.mode(), QString("agent-workspace"));
+        cursor.highlight(QPointF(12, 14), "Open this menu");
+        QTRY_VERIFY(cursorWindow->isVisible());
+        QVERIFY(!cursor.active());
+        QVERIFY(item(cursorWindow->contentItem(), "highlight")->isVisible());
+        click("workspaceButton");
+        QVERIFY(cursor.label().isEmpty());
+        QVERIFY(workspaces.names().isEmpty());
         click("workspaceButton");
         QCOMPARE(workspaces.names(), QStringList{"agent-1"});
         cursor.runDemo();
@@ -1375,9 +1475,17 @@ private slots:
         QCOMPARE(item(window->contentItem(), "visionStatus")->property("text").toString(),
                  QString("Sees images, so it can use the screen."));
 
+        click("chip-actions");
+        QTRY_VERIFY(item(window->contentItem(), "preferences")->isVisible());
+        QTest::qWait(400);
+        click("chip-fast");
+        QCOMPARE(settings.actionSpeed(), QString("fast"));
+        click("preferences");
+        type(window, "use firefox");
         // The app page has the shortcut, starting at login and updates.
         click("chip-app");
         QTRY_VERIFY(item(window->contentItem(), "shortcutNote")->isVisible());
+        QCOMPARE(settings.instructions(), QString("use firefox"));
         QVERIFY(item(window->contentItem(), "addShortcut")->isVisible());
         QTest::qWait(300);
         click("startAtLogin");

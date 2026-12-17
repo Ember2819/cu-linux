@@ -99,18 +99,31 @@ void Integration::refresh() {
     for (const char *program : {"grim", "wtype", "sway"})
         if (!installed(program))
             missing << program;
-    QString shortcut;
-    if (!m_hyprctl.isEmpty()) {
-        QProcess binds;
-        binds.start(m_hyprctl, {"binds", "-j"});
-        if (binds.waitForFinished(2000))
-            shortcut = boundShortcut(binds.readAllStandardOutput(), "Skyhand");
-    }
-    if (missing != m_missing || shortcut != m_shortcut) {
+    if (missing != m_missing) {
         m_missing = missing;
-        m_shortcut = shortcut;
         emit changed();
     }
+    if (m_hyprctl.isEmpty())
+        return;
+    // Opening settings and starting the app must not wait for the compositor.
+    auto *binds = new QProcess(this);
+    const int id = ++m_refreshId;
+    connect(binds, &QProcess::errorOccurred, binds, [binds](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            binds->deleteLater();
+    });
+    connect(binds, &QProcess::finished, this, [this, binds, id](int code, QProcess::ExitStatus status) {
+        binds->deleteLater();
+        if (id != m_refreshId || code || status != QProcess::NormalExit)
+            return;
+        const QString shortcut = boundShortcut(binds->readAllStandardOutput(), "Skyhand");
+        if (shortcut != m_shortcut) {
+            m_shortcut = shortcut;
+            emit changed();
+        }
+    });
+    QTimer::singleShot(2000, binds, &QProcess::kill);
+    binds->start(m_hyprctl, {"binds", "-j"});
 }
 
 bool Integration::installed(const QString &program) const { return !QStandardPaths::findExecutable(program).isEmpty(); }

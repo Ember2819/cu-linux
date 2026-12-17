@@ -1,6 +1,8 @@
 #include "instance.h"
 
 #include <QDir>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QLocalSocket>
 
 #include <cstring>
@@ -14,8 +16,13 @@ Instance::Instance(const QString &path, QObject *parent) : QObject(parent), m_pa
         while (QLocalSocket *socket = m_server.nextPendingConnection()) {
             connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
             connect(socket, &QLocalSocket::readyRead, this, [this, socket] {
-                while (socket->canReadLine())
-                    emit command(QString::fromUtf8(socket->readLine()).trimmed());
+                while (socket->canReadLine()) {
+                    const QByteArray line = socket->readLine().trimmed();
+                    if (line.startsWith('['))
+                        emit command(QJsonDocument::fromJson(line).array().at(0).toString());
+                    else
+                        emit command(QString::fromUtf8(line));
+                }
             });
         }
     });
@@ -40,7 +47,11 @@ bool Instance::send(const QString &path, const QByteArray &command) {
     if (fd < 0)
         return false;
     bool sent = ::connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0;
-    const QByteArray line = command + '\n';
+    // Frame a multiline prompt as one command. Its second line might
+    // itself be a command such as "stop" or "quit".
+    const QByteArray line = (command.contains('\n')
+        ? QJsonDocument(QJsonArray{QString::fromUtf8(command)}).toJson(QJsonDocument::Compact)
+        : command) + '\n';
     for (qsizetype written = 0; sent && written < line.size();) {
         // MSG_NOSIGNAL: a copy quitting mid-send is a failed send, not a SIGPIPE.
         const ssize_t n = ::send(fd, line.constData() + written, line.size() - written, MSG_NOSIGNAL);

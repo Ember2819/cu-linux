@@ -74,6 +74,7 @@ private:
     QString m_stateFile;
     QString m_hyprctl;
     QString m_shareDir;
+    int m_refreshId = 0;
     QString m_shortcut;
     QStringList m_missing;
     QString m_problem;

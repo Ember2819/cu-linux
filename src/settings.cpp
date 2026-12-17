@@ -43,6 +43,27 @@ void Settings::setWorkplace(const QString &workplace) {
     emit changed();
 }
 
+static bool validSpeed(const QString &value) {
+    return value == "fast" || value == "balanced" || value == "deliberate";
+}
+
+void Settings::setActionSpeed(const QString &value) {
+    if (value == m_actionSpeed || !validSpeed(value))
+        return;
+    m_actionSpeed = value;
+    save();
+    emit changed();
+}
+
+void Settings::setInstructions(const QString &value) {
+    const QString trimmed = value.trimmed().left(1000);
+    if (trimmed == m_instructions)
+        return;
+    m_instructions = trimmed;
+    save();
+    emit changed();
+}
+
 void Settings::setCheckUpdates(bool check) {
     if (check == m_checkUpdates)
         return;
@@ -83,6 +104,10 @@ void Settings::load() {
     const QString workplace = object.value("workplace").toString();
     if (workplace == "agent-workspace" || workplace == "screen")
         m_workplace = workplace;
+    const QString speed = object.value("actionSpeed").toString();
+    if (validSpeed(speed))
+        m_actionSpeed = speed;
+    m_instructions = object.value("instructions").toString().trimmed().left(1000);
     m_checkUpdates = object.value("checkUpdates").toBool(true);
     if (const QString appearance = object.value("appearance").toString(); appearances().contains(appearance))
         m_appearance = appearance;
@@ -101,6 +126,8 @@ void Settings::save() {
     file.write(QJsonDocument(QJsonObject{{"backend", m_backend},
                                          {"model", m_model},
                                          {"workplace", m_workplace},
+                                         {"actionSpeed", m_actionSpeed},
+                                         {"instructions", m_instructions},
                                          {"checkUpdates", m_checkUpdates},
                                          {"appearance", m_appearance},
                                          {"palette", m_palette}})
